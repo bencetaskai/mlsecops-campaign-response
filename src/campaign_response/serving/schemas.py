@@ -215,3 +215,21 @@ class ModelOverview(BaseModel):
 
     model_name: str
     versions: list[AliasedVersion]
+
+
+class DriftResponse(BaseModel):
+    """One drift check; report_run_id is null when the log was empty or the report could not be logged."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reference_version: int = Field(ge=1)
+    n_reference: int = Field(ge=0)
+    n_current: int = Field(ge=0)
+    threshold: float = Field(gt=0)
+    column_scores: dict[str, float]
+    drifted_columns: list[str]
+    share_drifted: float = Field(ge=0, le=1)
+    dataset_drift: bool
+    retrain_recommended: bool
+    reason: str
+    report_run_id: str | None

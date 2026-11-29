@@ -56,6 +56,7 @@ def make_dependencies(
         training=TrainingService(context, cache),
         store=FakePredictionStore(),
         cleaning=CleaningParams(),
+        monitoring=MonitoringParams(),
         model_name=MODEL_NAME,
         git_sha="abc123",
         api_key=API_KEY,
