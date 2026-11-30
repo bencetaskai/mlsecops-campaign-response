@@ -3,7 +3,8 @@
 import re
 from pathlib import Path
 
-DOCKERFILE = Path(__file__).resolve().parents[1] / "docker" / "app.Dockerfile"
+REPO = Path(__file__).resolve().parents[1]
+DOCKERFILE = REPO / "docker" / "app.Dockerfile"
 
 
 def image_env() -> dict[str, str]:
@@ -28,3 +29,12 @@ def test_image_env_parsed_completely() -> None:
 
     assert env["PYTHONDONTWRITEBYTECODE"] == "1" and env["DO_NOT_TRACK"] == "1"
     assert env["GIT_SHA"] == "${GIT_SHA}"
+
+
+def test_image_contains_dashboard() -> None:
+    """.dockerignore is an allow-list: a folder missing there is silently absent from the image."""
+    allowed = (REPO / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    copied = DOCKERFILE.read_text(encoding="utf-8")
+
+    for folder in ("streamlit_app/", ".streamlit/"):
+        assert f"!{folder}" in allowed and f"COPY {folder} {folder}" in copied, folder

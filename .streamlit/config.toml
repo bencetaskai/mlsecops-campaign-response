@@ -3,6 +3,9 @@
 [browser]
 # No usage statistics to Streamlit's servers.
 gatherUsageStats = false
+# The only address browsers use (compose binds the port to 127.0.0.1). Set explicitly, Streamlit also skips the
+# lookup of the machine's public IP at checkip.amazonaws.com that it otherwise makes at every start.
+serverAddress = "localhost"
 
 [server]
 headless = true

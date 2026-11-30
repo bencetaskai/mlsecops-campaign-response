@@ -3,6 +3,7 @@
 # MLflow UI and API: http://localhost:5500 from the host, http://mlflow:5000 from containers.
 # REST API and Swagger UI: http://localhost:8000/docs. For the git_sha lineage tag, build with
 #   $env:GIT_SHA = git rev-parse --short HEAD; docker compose up --build -d
+# Monitoring dashboard (Streamlit): http://localhost:8501.
 # Postgres has no host port: services reach it as postgres:5432; for a shell: docker compose exec postgres psql -U postgres
 
 name: campaign-response
@@ -180,6 +181,48 @@ services:
         condition: service_healthy
     # One-shot: trains the first champion if the registry has none, then exits (0 = a champion exists).
     restart: "no"
+    logging: *logging
+
+  streamlit:
+    image: campaign-response-app:local
+    command: ["streamlit", "run", "streamlit_app/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    environment:
+      CRP_API_URL: http://api:8000
+      CRP_LOG_FORMAT: json
+      CRP_MLFLOW_TRACKING_URI: http://mlflow:5000
+      CRP_PREDICTION_DB_HOST: postgres
+      # The code is read-only here; watching it for changes would only cost inotify handles.
+      STREAMLIT_SERVER_FILE_WATCHER_TYPE: none
+    # Same registry and prediction log as the API (it reads them directly); the API key only for the
+    # simulate buttons, which send their traffic through the API like any client.
+    secrets:
+      - source: api_key
+        target: crp_api_key
+      - source: monitoring_db_password
+        target: crp_prediction_db_password
+    volumes:
+      # The simulated customers are sampled from the raw file.
+      - ./data/raw:/app/data/raw:ro
+    ports:
+      - "127.0.0.1:8501:8501"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      # The API creates the prediction log's table; the dashboard only reads it.
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
     logging: *logging
 
   minio-init:

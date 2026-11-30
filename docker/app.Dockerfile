@@ -39,6 +39,9 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --requirement require
 # tested with; the raw data does not (DVC versions it, compose mounts it read-only).
 COPY params.yaml .
 COPY src/ src/
+# The dashboard: a thin layer over src/, run from /app where Streamlit finds .streamlit/config.toml.
+COPY .streamlit/ .streamlit/
+COPY streamlit_app/ streamlit_app/
 
 ARG GIT_SHA=unknown
 # Also as an environment variable: training runs read it for their git_sha lineage tag.

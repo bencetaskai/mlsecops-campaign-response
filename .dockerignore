@@ -4,6 +4,8 @@
 !requirements.txt
 !params.yaml
 !src/
+!streamlit_app/
+!.streamlit/
 !docker/mlflow/
 
 **/__pycache__
