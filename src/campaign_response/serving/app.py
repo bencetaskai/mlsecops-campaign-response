@@ -9,29 +9,31 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Annotated, Final
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, params, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response, params, status
 from pydantic import SecretStr
 
 from campaign_response import __version__
 from campaign_response.data.cleaning import CleaningParams
 from campaign_response.data.io import RawDataError
+from campaign_response.monitoring.reference import ReferenceUnavailableError
+from campaign_response.monitoring.retraining import MonitoringParams
+from campaign_response.monitoring.service import DriftService
 from campaign_response.pipeline.train_pipeline import DataValidationError, TrainingOutcome, TrainingRequest
 from campaign_response.registry.ports import (
-    CHALLENGER,
     CHAMPION,
-    PREVIOUS,
     ExperimentTracker,
     ModelRegistry,
     ModelVersion,
-    VersionDetails,
 )
 from campaign_response.serving.middleware import request_context
 from campaign_response.serving.model_cache import ChampionCache, ModelUnavailableError
+from campaign_response.serving.overview import aliased_versions
 from campaign_response.serving.predict_service import PredictService
 from campaign_response.serving.prediction_logging import log_inference_run, prediction_records, save_predictions
 from campaign_response.serving.schemas import (
-    AliasedVersion,
+    DriftResponse,
     HealthStatus,
     HoldoutMetrics,
     ModelOverview,
@@ -44,7 +46,7 @@ from campaign_response.serving.schemas import (
 )
 from campaign_response.serving.security import api_key_checker
 from campaign_response.serving.training_service import TrainingInProgressError, TrainingService
-from campaign_response.storage.prediction_store import PredictionStore
+from campaign_response.storage.prediction_store import MAX_WINDOW, PredictionStore
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +54,8 @@ NO_CHAMPION = "no champion model yet; call POST /train"
 TRAINING_DATA_MISSING = "training data not found on the server; fetch it with `dvc pull`"
 TRAINING_DATA_INVALID = "training data failed validation; see validation_report.json in the training run"
 REGISTRY_UNREACHABLE = "model registry unreachable"
-# Prefix of the holdout metrics in a training run (holdout_pr_auc, ...).
-HOLDOUT_PREFIX = "holdout_"
+DRIFT_CHECK_FAILED = "drift check failed: model registry or prediction log unavailable"
+DEFAULT_DRIFT_WINDOW: Final = 500
 
 
 class MissingApiKeyError(RuntimeError):
@@ -68,6 +70,7 @@ class ApiDependencies:
     training: TrainingService
     store: PredictionStore
     cleaning: CleaningParams
+    monitoring: MonitoringParams
     model_name: str
     git_sha: str
     api_key: SecretStr | None
@@ -101,6 +104,7 @@ def create_app(dependencies: ApiDependencies) -> FastAPI:
     _add_model_route(app, dependencies)
     _add_predict_route(app, dependencies, require_api_key)
     _add_train_route(app, dependencies, require_api_key)
+    _add_monitoring_route(app, dependencies, require_api_key)
     return app
 
 
@@ -136,34 +140,12 @@ def _add_model_route(app: FastAPI, dependencies: ApiDependencies) -> None:
     def model() -> ModelOverview:
         """The champion, challenger and previous versions with their holdout metrics and gate verdict."""
         try:
-            versions = [
-                _aliased_version(alias, dependencies.registry.version_details(current.version))
-                for alias in (CHAMPION, CHALLENGER, PREVIOUS)
-                if (current := dependencies.registry.get_by_alias(alias)) is not None
-            ]
+            versions = aliased_versions(dependencies.registry)
         # Broad on purpose, as in the health check; only the type is logged.
         except Exception as error:
             logger.warning(REGISTRY_UNREACHABLE, extra={"error_type": type(error).__name__})
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=REGISTRY_UNREACHABLE) from error
         return ModelOverview(model_name=dependencies.model_name, versions=versions)
-
-
-def _aliased_version(alias: str, details: VersionDetails) -> AliasedVersion:
-    metrics = {key.removeprefix(HOLDOUT_PREFIX): value for key, value in details.run_metrics.items()
-               if key.startswith(HOLDOUT_PREFIX)}
-    fields = HoldoutMetrics.model_fields
-    holdout = HoldoutMetrics(**{name: metrics[name] for name in fields}) if set(fields) <= set(metrics) else None
-    promoted = details.version_tags.get("promoted")
-    return AliasedVersion(
-        alias=alias,
-        version=details.version.version,
-        run_id=details.version.run_id,
-        best_candidate=details.run_tags.get("best_candidate"),
-        threshold=metrics.get("threshold"),
-        holdout_metrics=holdout,
-        promoted=None if promoted is None else promoted == "true",
-        gate_reason=details.version_tags.get("gate_reason"),
-    )
 
 
 def _add_predict_route(app: FastAPI, dependencies: ApiDependencies, require_api_key: params.Depends) -> None:
@@ -254,3 +236,44 @@ def _train_response(outcome: TrainingOutcome, seconds: float) -> TrainResponse:
         gate_reason=outcome.decision.reason,
         duration_s=round(seconds, 1),
     )
+
+
+def _add_monitoring_route(app: FastAPI, dependencies: ApiDependencies, require_api_key: params.Depends) -> None:
+    drift = DriftService(
+        dependencies.registry, dependencies.tracker, dependencies.store, dependencies.cleaning, dependencies.monitoring,
+    )
+
+    @app.get(
+        "/monitoring/drift",
+        tags=["monitoring"],
+        dependencies=[require_api_key],
+        responses={
+            401: {"description": "Missing or invalid API key"},
+            503: {"description": "No champion with a reference sample, or registry / prediction log unavailable"},
+        },
+    )
+    def monitoring_drift(
+        window: Annotated[int, Query(ge=1, le=MAX_WINDOW, description="number of latest logged records")] = (
+            DEFAULT_DRIFT_WINDOW
+        ),
+        model_version: Annotated[int | None, Query(ge=1, description="only records this version scored")] = None,
+    ) -> DriftResponse:
+        """Compare the latest requests with the champion's training data and say whether to retrain.
+
+        Each check with data is logged as an MLflow run (experiment campaign-response-monitoring) holding the
+        Evidently HTML report; its id is report_run_id. Takes about 2-3 seconds.
+        """
+        try:
+            check = drift.check(window, model_version)
+        except ReferenceUnavailableError as error:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+        # Broad on purpose, as for /model: MLflow and the database raise many types when they are down. Only the
+        # type is logged; the messages can contain the tracking URI or, from SQLAlchemy, bound values.
+        except Exception as error:
+            logger.error(DRIFT_CHECK_FAILED, extra={"error_type": type(error).__name__})
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=DRIFT_CHECK_FAILED) from error
+        logger.info("drift checked", extra={
+            "n_current": check.n_current, "n_drifted": len(check.drifted_columns),
+            "retrain_recommended": check.retrain_recommended, "report_run_id": check.report_run_id,
+        })
+        return DriftResponse.model_validate({**check.summary(), "report_run_id": check.report_run_id})

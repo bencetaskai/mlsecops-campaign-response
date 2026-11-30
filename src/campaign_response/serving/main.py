@@ -82,6 +82,7 @@ def build_dependencies(settings: Settings, environ: Mapping[str, str] = os.envir
         training=TrainingService(context, cache),
         store=store,
         cleaning=params.cleaning,
+        monitoring=params.monitoring,
         model_name=settings.model_name,
         git_sha=git_sha(environ),
         api_key=settings.api_key,

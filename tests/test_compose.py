@@ -30,7 +30,7 @@ def test_compose_read_only_services_have_tmp(services: dict[str, dict[str, Any]]
 def test_compose_app_services_hardened(services: dict[str, dict[str, Any]]) -> None:
     ours = app_services(services)
 
-    assert set(ours) >= {"api", "model-bootstrap"}
+    assert set(ours) >= {"api", "model-bootstrap", "streamlit"}
     for name, service in ours.items():
         assert service.get("read_only") is True, name
         assert service.get("cap_drop") == ["ALL"], name
@@ -42,3 +42,8 @@ def test_compose_ports_bound_to_localhost(services: dict[str, dict[str, Any]]) -
 
     assert ports
     assert all(port.startswith("127.0.0.1:") for port in ports), ports
+
+
+def test_compose_dashboard_after_api(services: dict[str, dict[str, Any]]) -> None:
+    """The API creates the prediction log's table; a dashboard started earlier would fail on its first query."""
+    assert services["streamlit"]["depends_on"]["api"]["condition"] == "service_healthy"

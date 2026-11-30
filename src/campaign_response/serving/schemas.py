@@ -67,7 +67,8 @@ class CustomerRecord(BaseModel):
     # strict: "5" is not 5 and true is not 1; at a trust boundary a wrong type is an error, not something to guess.
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    ID: int | None = Field(default=None, ge=1, le=MAX_CUSTOMER_ID)
+    # 0 is a real customer ID in the data (IDs run 0 to 11,191).
+    ID: int | None = Field(default=None, ge=0, le=MAX_CUSTOMER_ID)
     Year_Birth: int = Field(ge=_BIRTH_YEAR_LOW, le=_BIRTH_YEAR_HIGH)
     Education: EducationLevel
     # Free text on purpose: a new status is category drift for Evidently to report, not a client error.
@@ -215,3 +216,21 @@ class ModelOverview(BaseModel):
 
     model_name: str
     versions: list[AliasedVersion]
+
+
+class DriftResponse(BaseModel):
+    """One drift check; report_run_id is null when the log was empty or the report could not be logged."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reference_version: int = Field(ge=1)
+    n_reference: int = Field(ge=0)
+    n_current: int = Field(ge=0)
+    threshold: float = Field(gt=0)
+    column_scores: dict[str, float]
+    drifted_columns: list[str]
+    share_drifted: float = Field(ge=0, le=1)
+    dataset_drift: bool
+    retrain_recommended: bool
+    reason: str
+    report_run_id: str | None

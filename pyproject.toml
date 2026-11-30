@@ -11,17 +11,19 @@ authors = [{ name = "Bence TÁSKAI" }]
 dynamic = ["version"]
 # Lower bounds only; exact pins are generated into requirements.txt.
 dependencies = [
+    "evidently>=0.7.23,<0.8",   # drift reports; 0.7 changed the API, so the minor version is pinned
     "fastapi>=0.115",   # REST API; Starlette and Pydantic come with it
     "httpx2>=2.16",   # HTTP client of the bootstrap job and the smoke script; tested with its MockTransport
     "matplotlib>=3.9",
     "mlflow-skinny>=3.18,<3.19",   # client only; same minor version as the MLflow server image
-    "pandas>=2.2",
+    "pandas>=2.2,<3",   # Evidently imports a pandas internal that pandas 3 removed (02 §6)
     "psycopg[binary]>=3.2",   # Postgres driver for the prediction log; SQLAlchemy 2.1's default dialect
     "pydantic-settings>=2.10",
     "pyyaml>=6.0",
     "scikit-learn>=1.6",
     "skops>=0.16",   # MLflow saves sklearn models as skops: loading cannot run arbitrary code, unlike pickle
     "sqlalchemy>=2.1",   # prediction log, written with Core: every value is a bound parameter
+    "streamlit>=1.60",   # monitoring dashboard; same image as the API, so it shares the lockfile
     "uvicorn>=0.30",   # ASGI server for the API
 ]
 
@@ -50,15 +52,19 @@ filterwarnings = [
     "error",
     # Raised inside MLflow's own SQL store (only the local SQLite store of the adapter tests uses it); not our code.
     "ignore:The ``noload`` loader strategy is deprecated:sqlalchemy.exc.SADeprecationWarning",
-    # MLflow's input-example code compares columns with range(); pandas 4 deprecates that. Limited to that module.
-    "ignore:Operation with range is deprecated:pandas.errors.Pandas4Warning:mlflow.models.utils",
     # Emitted while MLflow imports its own pyfunc modules (their Any type hints), whatever our code does.
     "ignore:.*Any type hint is inferred as AnyType:UserWarning:mlflow",
+    # Evidently 0.7.23 patches numpy.core while importing its own test helpers; numpy 2 deprecated that name.
+    "ignore:numpy.core is deprecated:DeprecationWarning",
+    # Evidently 0.7.23 has a regex with an invalid escape in a docstring example (descriptors/text_match.py).
+    "ignore:invalid escape sequence:SyntaxWarning",
+    # Evidently imports its UI service, built on litestar, whose 2.23 deprecates the dependency API it uses.
+    "ignore::litestar.exceptions.base_exceptions.LitestarDeprecationWarning",
 ]
 
 [tool.coverage.run]
 branch = true
-source = ["src", "tests", "tools"]   # test code counts too (professor's rule)
+source = ["src", "tests", "tools", "streamlit_app"]   # test code counts too (professor's rule)
 relative_files = true
 # No omit / exclude_lines: exclusions only as inline "# pragma: no cover - <reason>".
 

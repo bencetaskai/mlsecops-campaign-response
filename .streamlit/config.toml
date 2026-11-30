@@ -1,0 +1,22 @@
+# Streamlit reads this from the working directory: the repository root locally, /app in the container.
+
+[browser]
+# No usage statistics to Streamlit's servers.
+gatherUsageStats = false
+# The only address browsers use (compose binds the port to 127.0.0.1). Set explicitly, Streamlit also skips the
+# lookup of the machine's public IP at checkip.amazonaws.com that it otherwise makes at every start.
+serverAddress = "localhost"
+
+[server]
+headless = true
+# Requests that change state need a token from this page; CORS stays on.
+enableXsrfProtection = true
+enableCORS = true
+# The dashboard takes no uploads.
+maxUploadSize = 1
+
+[client]
+# Unexpected errors show a generic message in the browser; details go to the container log only.
+showErrorDetails = "none"
+# Hides the developer menu (rerun settings, clear cache) from viewers.
+toolbarMode = "viewer"

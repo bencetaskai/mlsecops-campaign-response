@@ -4,13 +4,15 @@ prepare  raw file -> validation gate -> cleaning -> cleaned data + metrics
 split    cleaned data -> stratified train / holdout + metrics
 train    raw file -> training run in MLflow -> challenger, promoted to champion if the gate passes
 smoke    running API -> champion and a prediction for a few raw customers, printed as a report
+simulate running API -> normal, drifted or late-enrollee traffic from the raw file, for the drift demo
 """
 
 import argparse
 import json
 import logging
+import secrets
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from pathlib import Path
 
@@ -33,7 +35,9 @@ from campaign_response.pipeline.train_pipeline import (
     run_training,
 )
 from campaign_response.serving.schemas import MAX_RECORDS
+from campaign_response.simulation.traffic import MODES, Mode, sample_requests, send_traffic
 from campaign_response.smoke import DEFAULT_RECORDS, run_smoke, sample_customers
+from campaign_response.storage.prediction_store import MAX_WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +115,16 @@ def train(raw: Path, request: TrainingRequest, params: PipelineParams, settings:
     return 0
 
 
-def record_count(text: str) -> int:
-    """argparse type for --records: the API accepts 1 to MAX_RECORDS records per request."""
-    value = int(text)
-    if not 1 <= value <= MAX_RECORDS:
-        raise argparse.ArgumentTypeError(f"must be between 1 and {MAX_RECORDS}, got {value}")
-    return value
+def int_between(low: int, high: int) -> Callable[[str], int]:
+    """argparse type for a whole number in [low, high], e.g. the API's 1 to MAX_RECORDS records per request."""
+
+    def parse(text: str) -> int:
+        value = int(text)
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"must be between {low} and {high}, got {value}")
+        return value
+
+    return parse
 
 
 def build_parser(data_dir: Path) -> argparse.ArgumentParser:
@@ -147,22 +155,57 @@ def build_parser(data_dir: Path) -> argparse.ArgumentParser:
 
     smoke_parser = commands.add_parser("smoke", help="check the running API with a prediction for a few customers")
     smoke_parser.add_argument("--raw", type=Path, default=raw / "marketing_campaign.csv")
-    smoke_parser.add_argument("--records", type=record_count, default=DEFAULT_RECORDS, metavar=f"1..{MAX_RECORDS}")
+    smoke_parser.add_argument("--records", type=int_between(1, MAX_RECORDS), default=DEFAULT_RECORDS,
+                              metavar=f"1..{MAX_RECORDS}")
     smoke_parser.add_argument("--seed", type=int, default=7)
     smoke_parser.add_argument("--api-key-file", type=Path, default=Path("secrets/api_key.txt"),
                               help="used when CRP_API_KEY is not set")
+
+    simulate_parser = commands.add_parser("simulate", help="send simulated traffic to the running API")
+    simulate_parser.add_argument("--mode", choices=MODES, default="normal")
+    simulate_parser.add_argument("--raw", type=Path, default=raw / "marketing_campaign.csv")
+    # Up to the drift window's maximum: one simulation can fill a whole window.
+    simulate_parser.add_argument("--records", type=int_between(1, MAX_WINDOW), default=200,
+                                 metavar=f"1..{MAX_WINDOW}")
+    simulate_parser.add_argument("--batch-size", type=int_between(1, MAX_RECORDS), default=50,
+                                 metavar=f"1..{MAX_RECORDS}")
+    simulate_parser.add_argument("--seed", type=int, default=None, help="random if omitted; printed for a rerun")
+    simulate_parser.add_argument("--api-key-file", type=Path, default=Path("secrets/api_key.txt"),
+                                 help="used when CRP_API_KEY is not set")
     return parser
 
 
-def smoke(raw: Path, count: int, seed: int, api_key_file: Path, settings: Settings) -> int:
-    """Run the smoke check against settings.api_url; the key comes from the settings or the key file."""
+def api_client(settings: Settings, api_key_file: Path) -> ApiClient:
+    """A client for settings.api_url; the key comes from the settings or, when not set, the key file."""
     key = settings.api_key or SecretStr(api_key_file.read_text(encoding="utf-8").strip())
-    client = ApiClient(settings.api_url, key)
+    return ApiClient(settings.api_url, key)
+
+
+def smoke(raw: Path, count: int, seed: int, api_key_file: Path, settings: Settings) -> int:
+    """Run the smoke check against settings.api_url."""
+    client = api_client(settings, api_key_file)
     try:
         print(f"API        {settings.api_url}")
         return run_smoke(client, sample_customers(load_raw(raw), count, seed), sys.stdout)
     finally:
         client.close()
+
+
+def simulate(
+    raw: Path, mode: Mode, count: int, batch_size: int, seed: int | None, api_key_file: Path, settings: Settings
+) -> int:
+    """Send simulated traffic; 0 if every record was scored, 1 if a request failed."""
+    seed = seed if seed is not None else secrets.randbelow(2**31)
+    records = sample_requests(load_raw(raw), mode, count, seed)
+    client = api_client(settings, api_key_file)
+    try:
+        print(f"API        {settings.api_url}")
+        print(f"Traffic    {count} {mode} customers in requests of {batch_size}, seed {seed}")
+        result = send_traffic(client, records, batch_size, sys.stdout)
+    finally:
+        client.close()
+    print(f"Sent       {result.describe(count)}")
+    return 0 if result.sent == count else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -181,5 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return split(args.cleaned, args.train, args.holdout, args.metrics, params.split)
     if args.command == "smoke":
         return smoke(args.raw, args.records, args.seed, args.api_key_file, settings)
+    if args.command == "simulate":
+        return simulate(args.raw, args.mode, args.records, args.batch_size, args.seed, args.api_key_file, settings)
     request = TrainingRequest(tuple(args.candidates), args.n_iter, args.cv_folds, args.seed, trained_by="cli")
     return train(args.raw, request, params, settings)

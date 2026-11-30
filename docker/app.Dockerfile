@@ -8,6 +8,10 @@ FROM python:3.12.16-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194
 # The app user has no home directory, so matplotlib's font cache goes to /tmp instead of a warning on every start.
 # MLflow writes plain text beside the JSON logs: a "View run" URL at the end of every run (one per /predict request),
 # a progress bar for every artifact download (the champion model) and a hint for coding agents. All three are off.
+# DO_NOT_TRACK switches off Evidently's usage telemetry (only its UI service sends any; set anyway).
+# MLflow's HTTP retries: the defaults (7 retries, backoff factor 2, 120 s timeout) make every call wait 262 s when
+# MLflow is down (measured), so /health/ready and /predict would hang for minutes before answering 503. Two retries
+# still ride out an MLflow restart; 30 s is ample for our largest upload, the 5 MB drift report.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -15,7 +19,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MPLCONFIGDIR=/tmp/matplotlib \
     MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT=true \
     MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR=false \
-    MLFLOW_DISABLE_AGENT_HINT=true
+    MLFLOW_DISABLE_AGENT_HINT=true \
+    MLFLOW_HTTP_REQUEST_MAX_RETRIES=2 \
+    MLFLOW_HTTP_REQUEST_BACKOFF_FACTOR=1 \
+    MLFLOW_HTTP_REQUEST_TIMEOUT=30 \
+    DO_NOT_TRACK=1
 
 WORKDIR /app
 
@@ -31,6 +39,9 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --requirement require
 # tested with; the raw data does not (DVC versions it, compose mounts it read-only).
 COPY params.yaml .
 COPY src/ src/
+# The dashboard: a thin layer over src/, run from /app where Streamlit finds .streamlit/config.toml.
+COPY .streamlit/ .streamlit/
+COPY streamlit_app/ streamlit_app/
 
 ARG GIT_SHA=unknown
 # Also as an environment variable: training runs read it for their git_sha lineage tag.
