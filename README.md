@@ -14,6 +14,50 @@ on the Kaggle *Customer Personality Analysis* dataset (CC0). The project is an e
 
 > Work in progress. Full documentation will follow in this README.
 
+## Getting started
+
+Requirements: Docker Desktop with Compose v2, Git, and Python 3.12 for DVC.
+
+1. Clone the repository and install the development tools, which include DVC:
+
+   ```powershell
+   git clone https://github.com/bencetaskai/mlsecops-campaign-response.git
+   cd mlsecops-campaign-response
+   python -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements-dev.txt
+   ```
+
+2. Create the secrets: copy `secrets_example` to `secrets` and put your own value into every file; the README in
+   that folder shows how to generate them.
+3. Fetch the raw data, the exact version this code was built with:
+
+   ```powershell
+   .venv\Scripts\dvc pull -r public data/raw/marketing_campaign.csv.dvc
+   ```
+
+   The `public` remote is read-only and needs no credentials: DVC downloads the file from the repository's
+   `dvc-storage` branch and checks it against the md5 in the `.dvc` file. (The default remote, MinIO, runs inside
+   the stack and starts empty on a new machine.) Alternatively, download `marketing_campaign.csv` from
+   [Kaggle](https://www.kaggle.com/datasets/imakash3011/customer-personality-analysis) into `data/raw/`;
+   `dvc status data/raw/marketing_campaign.csv.dvc` then confirms it is the same file.
+4. Start everything:
+
+   ```powershell
+   docker compose up -d
+   ```
+
+   The first start builds the images; then the one-shot `model-bootstrap` job trains the first champion (about
+   three minutes). `docker compose ps` shows every service as healthy, and `model-bootstrap` as exited (0).
+
+| Service | URL |
+|---|---|
+| REST API, Swagger UI | http://localhost:8000/docs |
+| Monitoring dashboard (Streamlit) | http://localhost:8501 |
+| MLflow | http://localhost:5500 |
+| Airflow | http://localhost:8080 |
+
+All ports listen on 127.0.0.1 only.
+
 ## Automatic retraining loop
 
 Model quality is kept up without manual steps: when the incoming customers drift away from the data the champion
