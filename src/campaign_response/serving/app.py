@@ -22,20 +22,17 @@ from campaign_response.monitoring.retraining import MonitoringParams
 from campaign_response.monitoring.service import DriftService
 from campaign_response.pipeline.train_pipeline import DataValidationError, TrainingOutcome, TrainingRequest
 from campaign_response.registry.ports import (
-    CHALLENGER,
     CHAMPION,
-    PREVIOUS,
     ExperimentTracker,
     ModelRegistry,
     ModelVersion,
-    VersionDetails,
 )
 from campaign_response.serving.middleware import request_context
 from campaign_response.serving.model_cache import ChampionCache, ModelUnavailableError
+from campaign_response.serving.overview import aliased_versions
 from campaign_response.serving.predict_service import PredictService
 from campaign_response.serving.prediction_logging import log_inference_run, prediction_records, save_predictions
 from campaign_response.serving.schemas import (
-    AliasedVersion,
     DriftResponse,
     HealthStatus,
     HoldoutMetrics,
@@ -59,8 +56,6 @@ TRAINING_DATA_INVALID = "training data failed validation; see validation_report.
 REGISTRY_UNREACHABLE = "model registry unreachable"
 DRIFT_CHECK_FAILED = "drift check failed: model registry or prediction log unavailable"
 DEFAULT_DRIFT_WINDOW: Final = 500
-# Prefix of the holdout metrics in a training run (holdout_pr_auc, ...).
-HOLDOUT_PREFIX = "holdout_"
 
 
 class MissingApiKeyError(RuntimeError):
@@ -145,34 +140,12 @@ def _add_model_route(app: FastAPI, dependencies: ApiDependencies) -> None:
     def model() -> ModelOverview:
         """The champion, challenger and previous versions with their holdout metrics and gate verdict."""
         try:
-            versions = [
-                _aliased_version(alias, dependencies.registry.version_details(current.version))
-                for alias in (CHAMPION, CHALLENGER, PREVIOUS)
-                if (current := dependencies.registry.get_by_alias(alias)) is not None
-            ]
+            versions = aliased_versions(dependencies.registry)
         # Broad on purpose, as in the health check; only the type is logged.
         except Exception as error:
             logger.warning(REGISTRY_UNREACHABLE, extra={"error_type": type(error).__name__})
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=REGISTRY_UNREACHABLE) from error
         return ModelOverview(model_name=dependencies.model_name, versions=versions)
-
-
-def _aliased_version(alias: str, details: VersionDetails) -> AliasedVersion:
-    metrics = {key.removeprefix(HOLDOUT_PREFIX): value for key, value in details.run_metrics.items()
-               if key.startswith(HOLDOUT_PREFIX)}
-    fields = HoldoutMetrics.model_fields
-    holdout = HoldoutMetrics(**{name: metrics[name] for name in fields}) if set(fields) <= set(metrics) else None
-    promoted = details.version_tags.get("promoted")
-    return AliasedVersion(
-        alias=alias,
-        version=details.version.version,
-        run_id=details.version.run_id,
-        best_candidate=details.run_tags.get("best_candidate"),
-        threshold=metrics.get("threshold"),
-        holdout_metrics=holdout,
-        promoted=None if promoted is None else promoted == "true",
-        gate_reason=details.version_tags.get("gate_reason"),
-    )
 
 
 def _add_predict_route(app: FastAPI, dependencies: ApiDependencies, require_api_key: params.Depends) -> None:
