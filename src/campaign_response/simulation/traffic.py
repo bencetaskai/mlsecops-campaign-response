@@ -43,6 +43,11 @@ class TrafficResult:
     model_version: int | None
     positive_rate: float | None
 
+    def describe(self, requested: int) -> str:
+        rate = f"{self.positive_rate:.1%}" if self.positive_rate is not None else "n/a"
+        return (f"{self.sent} of {requested} records in {self.requests} requests, model version "
+                f"{self.model_version}, predicted responders {rate}")
+
 
 def apply_drift(raw: pd.DataFrame, scenario: DriftScenario = DriftScenario()) -> pd.DataFrame:
     """A shifted copy of raw rows, still in the raw file's types and date format."""

@@ -204,9 +204,7 @@ def simulate(
         result = send_traffic(client, records, batch_size, sys.stdout)
     finally:
         client.close()
-    rate = f"{result.positive_rate:.1%}" if result.positive_rate is not None else "n/a"
-    print(f"Sent       {result.sent} of {count} records in {result.requests} requests, model version "
-          f"{result.model_version}, predicted responders {rate}")
+    print(f"Sent       {result.describe(count)}")
     return 0 if result.sent == count else 1
 
 

@@ -23,6 +23,7 @@ dependencies = [
     "scikit-learn>=1.6",
     "skops>=0.16",   # MLflow saves sklearn models as skops: loading cannot run arbitrary code, unlike pickle
     "sqlalchemy>=2.1",   # prediction log, written with Core: every value is a bound parameter
+    "streamlit>=1.60",   # monitoring dashboard; same image as the API, so it shares the lockfile
     "uvicorn>=0.30",   # ASGI server for the API
 ]
 
@@ -63,7 +64,7 @@ filterwarnings = [
 
 [tool.coverage.run]
 branch = true
-source = ["src", "tests", "tools"]   # test code counts too (professor's rule)
+source = ["src", "tests", "tools", "streamlit_app"]   # test code counts too (professor's rule)
 relative_files = true
 # No omit / exclude_lines: exclusions only as inline "# pragma: no cover - <reason>".
 

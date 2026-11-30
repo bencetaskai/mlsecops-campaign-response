@@ -1,24 +1,40 @@
 """Tests for the dashboard tables: versions, recent traffic per record and per request, drift scores."""
 
+import logging
+import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
 
 import pandas as pd
 import pytest
-from api_stub import METRICS
-from fakes import FakePredictionStore
+from api_stub import METRICS, StubApi, ok
+from fakes import FakePredictionStore, FakeRegistry, FakeTracker
+from monitoring_helpers import add_reference_champion, log_records
+from pydantic import SecretStr
 
+from campaign_response.api_client import ApiClient
+from campaign_response.data.cleaning import CleaningParams
 from campaign_response.data.schema import FEATURE_COLUMNS
 from campaign_response.monitoring.dashboard import (
     DRIFT_COLUMNS,
+    DRIFT_UNAVAILABLE,
+    LOG_UNAVAILABLE,
+    NO_API_KEY,
     RECORD_COLUMNS,
+    REGISTRY_UNAVAILABLE,
     REQUEST_COLUMNS,
     VERSION_COLUMNS,
+    Dashboard,
+    DashboardError,
     drift_table,
     recent_traffic,
     versions_table,
 )
-from campaign_response.monitoring.service import DriftCheck
-from campaign_response.serving.schemas import AliasedVersion
+from campaign_response.monitoring.retraining import MonitoringParams
+from campaign_response.monitoring.service import DriftCheck, DriftService
+from campaign_response.serving.schemas import AliasedVersion, Prediction, PredictResponse
 from campaign_response.smoke import records_from_raw
 from campaign_response.storage.prediction_store import PredictionRecord
 
@@ -123,3 +139,102 @@ def test_drift_table_no_scores_empty() -> None:
     table = drift_table(check({}, []))
 
     assert table.empty and tuple(table.columns) == DRIFT_COLUMNS
+
+
+SECRET_URI = "http://user:secret@mlflow:5000"
+
+
+def dashboard(
+    registry: FakeRegistry, store: FakePredictionStore, raw_path: Path = Path("missing.csv"),
+    api: Callable[[], ApiClient] | None = None,
+) -> Dashboard:
+    drift = DriftService(registry, registry.tracker, store, CleaningParams(), MonitoringParams())
+    return Dashboard(registry=registry, store=store, drift=drift, raw_path=raw_path, api=api)
+
+
+def refuse(*args: object) -> None:
+    raise ConnectionError(f"cannot reach {SECRET_URI}")
+
+
+@pytest.fixture
+def registry() -> FakeRegistry:
+    return FakeRegistry(FakeTracker())
+
+
+def test_dashboard_versions_from_registry(registry: FakeRegistry, customers: pd.DataFrame, tmp_path: Path) -> None:
+    version = add_reference_champion(registry, customers, tmp_path)
+
+    table = dashboard(registry, FakePredictionStore()).versions()
+
+    assert table[["alias", "version"]].values.tolist() == [["champion", version]]
+
+
+def test_dashboard_registry_down_safe_error(
+    registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(registry, "get_by_alias", refuse)
+
+    with caplog.at_level(logging.ERROR), pytest.raises(DashboardError, match=f"^{REGISTRY_UNAVAILABLE}$"):
+        dashboard(registry, FakePredictionStore()).versions()
+
+    assert [record.error_type for record in caplog.records] == ["ConnectionError"]  # type: ignore[attr-defined]
+    assert "secret" not in caplog.text
+
+
+def test_dashboard_traffic_and_log_down(
+    registry: FakeRegistry, raw_customers: pd.DataFrame, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FakePredictionStore()
+    log_request(store, raw_customers, 1, [1, 0])
+
+    assert len(dashboard(registry, store).traffic(10).records) == 2
+
+    monkeypatch.setattr(store, "latest", refuse)
+    with pytest.raises(DashboardError, match=f"^{LOG_UNAVAILABLE}$"):
+        dashboard(registry, store).traffic(10)
+
+
+def test_dashboard_drift_check_with_report(
+    registry: FakeRegistry, raw_customers: pd.DataFrame, customers: pd.DataFrame, tmp_path: Path
+) -> None:
+    add_reference_champion(registry, customers, tmp_path)
+    store = FakePredictionStore()
+    log_records(store, records_from_raw(raw_customers))
+
+    result = dashboard(registry, store).check_drift(500)
+
+    assert result.n_current == 240 and result.html is not None
+
+
+def test_dashboard_drift_no_champion_reason_shown(registry: FakeRegistry) -> None:
+    with pytest.raises(DashboardError, match="^no champion model yet"):
+        dashboard(registry, FakePredictionStore()).check_drift(500)
+
+
+def test_dashboard_drift_registry_down_safe_error(registry: FakeRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "get_by_alias", refuse)
+
+    with pytest.raises(DashboardError, match=f"^{DRIFT_UNAVAILABLE}$"):
+        dashboard(registry, FakePredictionStore()).check_drift(500)
+
+
+def test_dashboard_simulate_report(
+    registry: FakeRegistry, raw_customers_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(secrets, "randbelow", lambda upper: 77)
+    stub = StubApi({"POST /predict": [ok(PredictResponse(
+        request_id="req-1", model_name="campaign-response-classifier", model_version=2, model_alias="champion",
+        threshold=0.3, predictions=[Prediction(ID=None, probability=0.5, label=0)] * 50,
+    ))]})
+    api = partial(ApiClient, "http://api", SecretStr("k" * 40), stub.transport)
+
+    report = dashboard(registry, FakePredictionStore(), raw_customers_file, api).simulate("drifted", 100)
+
+    assert report.startswith("100 drifted customers, seed 77\nRequest 1: 50 records")
+    assert report.endswith("Sent 100 of 100 records in 2 requests, model version 2, predicted responders 0.0%")
+    assert {stub.body(index)["source"] for index in range(2)} == {"simulator"}
+
+
+def test_dashboard_simulate_without_key_refused(registry: FakeRegistry) -> None:
+    with pytest.raises(DashboardError, match=f"^{NO_API_KEY}$"):
+        dashboard(registry, FakePredictionStore()).simulate("normal", 10)
