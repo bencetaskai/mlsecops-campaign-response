@@ -52,3 +52,30 @@ def test_compose_dashboard_after_api(services: dict[str, dict[str, Any]]) -> Non
 def test_compose_mlflow_jobs_off(services: dict[str, dict[str, Any]]) -> None:
     """MLflow's background job system took 1.6 of its 2.2 GB and is unused; Airflow needs the room."""
     assert services["mlflow"]["environment"]["MLFLOW_SERVER_ENABLE_JOB_EXECUTION"] == "false"
+
+
+def test_compose_airflow_hardened(services: dict[str, dict[str, Any]]) -> None:
+    airflow = services["airflow"]
+
+    assert airflow["read_only"] is True and "/tmp" in airflow["tmpfs"]
+    assert airflow["cap_drop"] == ["ALL"] and "no-new-privileges:true" in airflow["security_opt"]
+
+
+def test_compose_airflow_secrets_minimal(services: dict[str, dict[str, Any]]) -> None:
+    """The database login, the UI admin and the API key for the DAG; nothing of MLflow or the prediction log."""
+    assert set(services["airflow"]["secrets"]) == {"airflow_db_password", "airflow_admin_password", "api_key"}
+
+
+def test_compose_airflow_admin_not_default(services: dict[str, dict[str, Any]]) -> None:
+    """With the default admin:admin, standalone looks for the admin's password to print it."""
+    users = services["airflow"]["environment"]["AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS"]
+
+    assert users != "admin:admin" and users.endswith(":admin")
+
+
+def test_compose_external_images_pinned(services: dict[str, dict[str, Any]]) -> None:
+    external = {name: service["image"] for name, service in services.items()
+                if "build" not in service and service.get("image") != APP_IMAGE}
+
+    assert "airflow" in external
+    assert all("@sha256:" in image for image in external.values()), external

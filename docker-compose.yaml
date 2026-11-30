@@ -3,7 +3,7 @@
 # MLflow UI and API: http://localhost:5500 from the host, http://mlflow:5000 from containers.
 # REST API and Swagger UI: http://localhost:8000/docs. For the git_sha lineage tag, build with
 #   $env:GIT_SHA = git rev-parse --short HEAD; docker compose up --build -d
-# Monitoring dashboard (Streamlit): http://localhost:8501.
+# Monitoring dashboard (Streamlit): http://localhost:8501. Airflow UI: http://localhost:8080 (user airflow_admin).
 # Postgres has no host port: services reach it as postgres:5432; for a shell: docker compose exec postgres psql -U postgres
 
 name: campaign-response
@@ -27,6 +27,8 @@ secrets:
     file: ./secrets/mlflow_db_password.txt
   airflow_db_password:
     file: ./secrets/airflow_db_password.txt
+  airflow_admin_password:
+    file: ./secrets/airflow_admin_password.txt
   monitoring_db_password:
     file: ./secrets/monitoring_db_password.txt
   api_key:
@@ -228,6 +230,46 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  airflow:
+    # The stock image: the DAG talks to the API over HTTP, so none of our dependencies enter Airflow's.
+    image: apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
+    command: ["bash", "/opt/campaign-response/start.sh"]
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # username:role. Not the default admin:admin, for which standalone looks for a password to print.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: airflow_admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /tmp/airflow/passwords.json
+    secrets:
+      - airflow_db_password
+      - airflow_admin_password
+      - api_key
+    volumes:
+      - ./docker/airflow/start.sh:/opt/campaign-response/start.sh:ro
+      # Airflow's home: the generated airflow.cfg and the task logs, kept across restarts.
+      - airflow-home:/opt/airflow
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 90s
+    restart: unless-stopped
+    logging: *logging
+
   minio-init:
     image: coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
     entrypoint: ["/bin/sh", "/scripts/create-buckets.sh"]
@@ -247,3 +289,4 @@ services:
 volumes:
   postgres-data:
   minio-data:
+  airflow-home:
