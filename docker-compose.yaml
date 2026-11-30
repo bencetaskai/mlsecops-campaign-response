@@ -90,6 +90,9 @@ services:
       AWS_ACCESS_KEY_ID: mlflow
       # MLflow 3 rejects unknown Host headers (DNS rebinding); list every name the server is reached by.
       MLFLOW_ALLOWED_HOSTS: mlflow:5000,localhost:5500,127.0.0.1:5500,localhost:5000
+      # The server's background job system (job runner and queue consumers for GenAI evaluation) took 1.6 of
+      # its 2.2 GB (measured) and is unused here: tracking, registry and artifact serving work without it.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
     secrets:
       - mlflow_db_password
       - mlflow_s3_secret_key

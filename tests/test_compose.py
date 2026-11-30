@@ -47,3 +47,8 @@ def test_compose_ports_bound_to_localhost(services: dict[str, dict[str, Any]]) -
 def test_compose_dashboard_after_api(services: dict[str, dict[str, Any]]) -> None:
     """The API creates the prediction log's table; a dashboard started earlier would fail on its first query."""
     assert services["streamlit"]["depends_on"]["api"]["condition"] == "service_healthy"
+
+
+def test_compose_mlflow_jobs_off(services: dict[str, dict[str, Any]]) -> None:
+    """MLflow's background job system took 1.6 of its 2.2 GB and is unused; Airflow needs the room."""
+    assert services["mlflow"]["environment"]["MLFLOW_SERVER_ENABLE_JOB_EXECUTION"] == "false"
