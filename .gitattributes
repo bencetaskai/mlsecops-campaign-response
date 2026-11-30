@@ -1,0 +1,2 @@
+# DVC addresses files by their exact bytes: no line-ending conversion, ever.
+* -text
