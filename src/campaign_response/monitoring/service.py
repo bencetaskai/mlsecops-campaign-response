@@ -5,7 +5,7 @@ The API endpoint and, through it, the Airflow DAG use this; it depends only on t
 
 import logging
 import tempfile
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
@@ -38,10 +38,12 @@ class DriftCheck:
     retrain_recommended: bool
     reason: str
     report_run_id: str | None
+    # The Evidently report for the dashboard, about 5 MB; None without data. Not part of the JSON answers.
+    html: str | None = field(default=None, repr=False)
 
     def summary(self) -> dict[str, object]:
-        """Everything but the run id: the content of drift_summary.json, logged before the id exists."""
-        return {key: value for key, value in asdict(self).items() if key != "report_run_id"}
+        """The content of drift_summary.json: everything but the run id, which does not exist yet, and the HTML."""
+        return {key: value for key, value in asdict(self).items() if key not in ("report_run_id", "html")}
 
 
 class DriftService:
@@ -118,4 +120,5 @@ def _drift_check(reference_version: int, result: DriftResult, advice: Retraining
         retrain_recommended=advice.retrain_recommended,
         reason=advice.reason,
         report_run_id=None,
+        html=result.html,
     )

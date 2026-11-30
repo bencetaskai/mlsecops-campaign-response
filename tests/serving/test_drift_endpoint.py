@@ -49,7 +49,7 @@ def test_drift_shifted_traffic_retrain(
     assert (body["reference_version"], body["n_reference"], body["n_current"]) == (version, len(customers), 240)
     assert body["dataset_drift"] and body["retrain_recommended"]
     assert {"Income", "MntWines"} <= set(body["drifted_columns"])
-    assert tuple(body["column_scores"]) == FEATURE_COLUMNS
+    assert tuple(body["column_scores"]) == FEATURE_COLUMNS and "html" not in body
     run = registry.tracker.runs[body["report_run_id"]]
     assert run.experiment == MONITORING_EXPERIMENT and REPORT_FILE in run.artifacts
 

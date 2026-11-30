@@ -157,11 +157,25 @@ def test_check_logging_failure_result_kept(
     assert "secret-host" not in caplog.text
 
 
-def test_summary_without_run_id(
+def test_check_report_html_kept_out_of_summary(
+    registry: FakeRegistry, store: FakePredictionStore, raw_customers: pd.DataFrame, customers: pd.DataFrame,
+    tmp_path: Path,
+) -> None:
+    add_reference_champion(registry, customers, tmp_path)
+    log_records(store, records_from_raw(raw_customers))
+
+    check = service(registry, store).check(window=500)
+
+    assert check.html is not None and check.html.lstrip().startswith("<!DOCTYPE html>")
+    assert set(check.summary()) == {*check.__dataclass_fields__} - {"report_run_id", "html"}
+    assert "html" not in repr(check)
+
+
+def test_check_empty_log_no_html(
     registry: FakeRegistry, store: FakePredictionStore, customers: pd.DataFrame, tmp_path: Path
 ) -> None:
     add_reference_champion(registry, customers, tmp_path)
 
-    summary = service(registry, store).check(window=10).summary()
+    check = service(registry, store).check(window=10)
 
-    assert "report_run_id" not in summary and summary["reason"] == NO_PREDICTIONS
+    assert check.html is None and check.summary()["reason"] == NO_PREDICTIONS

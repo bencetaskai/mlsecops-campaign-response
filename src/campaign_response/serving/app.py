@@ -7,7 +7,7 @@ thread pool instead of stalling the event loop.
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Final
 
@@ -276,4 +276,4 @@ def _add_monitoring_route(app: FastAPI, dependencies: ApiDependencies, require_a
             "n_current": check.n_current, "n_drifted": len(check.drifted_columns),
             "retrain_recommended": check.retrain_recommended, "report_run_id": check.report_run_id,
         })
-        return DriftResponse(**asdict(check))
+        return DriftResponse.model_validate({**check.summary(), "report_run_id": check.report_run_id})
