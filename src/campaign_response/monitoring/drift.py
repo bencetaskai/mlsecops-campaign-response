@@ -16,6 +16,7 @@ from evidently.presets import DataDriftPreset
 from campaign_response.data.schema import BINARY_COLUMNS, DATE_COLUMN, FEATURE_COLUMNS
 
 DEFAULT_THRESHOLD: Final = 0.2
+DEFAULT_MIN_DRIFTED_COLUMNS: Final = 3
 CATEGORICAL_COLUMNS: Final = ("Education", "Marital_Status")
 # Few distinct values: compared as distributions over those values, like the categories.
 LOW_CARDINALITY_COLUMNS: Final = ("Kidhome", "Teenhome", *(c for c in BINARY_COLUMNS if c in FEATURE_COLUMNS))
@@ -72,12 +73,19 @@ def to_drift_frame(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_drift_report(
-    reference: pd.DataFrame, current: pd.DataFrame, threshold: float = DEFAULT_THRESHOLD
+    reference: pd.DataFrame, current: pd.DataFrame, threshold: float = DEFAULT_THRESHOLD,
+    min_drifted_columns: int = DEFAULT_MIN_DRIFTED_COLUMNS,
 ) -> DriftResult:
+    """Score every feature; the HTML report's own dataset verdict uses min_drifted_columns like the retraining rule.
+
+    Evidently's default calls dataset drift only when half of the columns drift, so its report would say "not
+    detected" next to a dashboard recommending retraining at 3 of 25. It decides by share >= drift_share.
+    """
     if reference.empty or current.empty:
         raise EmptyWindowError(f"cannot compare {len(reference)} reference rows with {len(current)} current rows")
     definition = DataDefinition(numerical_columns=list(NUMERIC_COLUMNS), categorical_columns=list(CATEGORICAL_COLUMNS))
-    report = Report([DataDriftPreset(per_column_method=column_methods(), threshold=threshold)])
+    drift_share = min_drifted_columns / len(FEATURE_COLUMNS)
+    report = Report([DataDriftPreset(per_column_method=column_methods(), threshold=threshold, drift_share=drift_share)])
     # A column without variation in a window (e.g. no complaint among 200 requests) has a 0/0 correlation in
     # Evidently's correlation charts; numpy warns, Evidently handles the NaN. Only these warnings are silenced.
     with np.errstate(divide="ignore", invalid="ignore"):

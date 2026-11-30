@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import campaign_response
-from campaign_response.monitoring.drift import DEFAULT_THRESHOLD
+from campaign_response.monitoring.drift import DEFAULT_MIN_DRIFTED_COLUMNS, DEFAULT_THRESHOLD
 from campaign_response.monitoring.retraining import MonitoringParams, recommend_retraining
 
 PARAMS = MonitoringParams()
@@ -50,8 +50,8 @@ def test_retraining_custom_params_used() -> None:
     assert recommend_retraining(50, 1, params).retrain_recommended
 
 
-def test_monitoring_threshold_matches_drift_default() -> None:
-    assert PARAMS.drift_threshold == DEFAULT_THRESHOLD
+def test_monitoring_defaults_match_drift_report() -> None:
+    assert (PARAMS.drift_threshold, PARAMS.min_drifted_columns) == (DEFAULT_THRESHOLD, DEFAULT_MIN_DRIFTED_COLUMNS)
 
 
 def test_retraining_import_without_evidently() -> None:

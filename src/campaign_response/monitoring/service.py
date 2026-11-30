@@ -71,7 +71,9 @@ class DriftService:
                 threshold=self._params.drift_threshold, column_scores={}, drifted_columns=[], share_drifted=0.0,
                 dataset_drift=False, retrain_recommended=False, reason=NO_PREDICTIONS, report_run_id=None,
             )
-        result = build_drift_report(reference.data, current, self._params.drift_threshold)
+        result = build_drift_report(
+            reference.data, current, self._params.drift_threshold, self._params.min_drifted_columns
+        )
         advice = recommend_retraining(result.n_current, len(result.drifted_columns), self._params)
         check = _drift_check(reference.version.version, result, advice)
         return replace(check, report_run_id=self._log_run(check, result.html, window, model_version))

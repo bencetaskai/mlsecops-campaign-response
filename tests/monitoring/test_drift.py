@@ -113,3 +113,19 @@ def test_drift_frame_types_and_date(customers: pd.DataFrame) -> None:
     first = customers[DATE_COLUMN].iloc[0]
     assert frame[DATE_COLUMN].iloc[0] == (first - pd.Timestamp("2012-01-01")).days
     pd.testing.assert_frame_equal(customers, before)
+
+
+@pytest.mark.parametrize(("columns", "verdict"), [
+    (["Income", "Year_Birth"], "Dataset Drift is NOT detected"),
+    (["Income", "Year_Birth", "Recency"], "Dataset Drift is detected"),
+])
+def test_drift_report_verdict_at_rule_boundary(customers: pd.DataFrame, columns: list[str], verdict: str) -> None:
+    """The report's own verdict follows the 3-of-25 rule, not Evidently's default of half the columns."""
+    current = shifted(customers)
+    unchanged = [column for column in SHIFTED if column not in columns]
+    current[unchanged] = customers[unchanged]
+
+    result = build_drift_report(customers, current)
+
+    assert sorted(result.drifted_columns) == sorted(columns)
+    assert verdict in result.html

@@ -179,3 +179,19 @@ def test_check_empty_log_no_html(
     check = service(registry, store).check(window=10)
 
     assert check.html is None and check.summary()["reason"] == NO_PREDICTIONS
+
+
+@pytest.mark.parametrize(("min_drifted_columns", "verdict"), [
+    (3, "Dataset Drift is detected"), (25, "Dataset Drift is NOT detected"),
+])
+def test_check_report_verdict_from_params(
+    registry: FakeRegistry, store: FakePredictionStore, raw_customers: pd.DataFrame, customers: pd.DataFrame,
+    tmp_path: Path, min_drifted_columns: int, verdict: str,
+) -> None:
+    add_reference_champion(registry, customers, tmp_path)
+    log_records(store, shifted_records(records_from_raw(raw_customers)))
+    params = MonitoringParams(min_drifted_columns=min_drifted_columns)
+
+    check = DriftService(registry, registry.tracker, store, CleaningParams(), params).check(window=500)
+
+    assert check.html is not None and verdict in check.html
