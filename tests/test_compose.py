@@ -59,6 +59,7 @@ def test_compose_airflow_hardened(services: dict[str, dict[str, Any]]) -> None:
 
     assert airflow["read_only"] is True and "/tmp" in airflow["tmpfs"]
     assert airflow["cap_drop"] == ["ALL"] and "no-new-privileges:true" in airflow["security_opt"]
+    assert "./airflow/dags:/opt/airflow/dags:ro" in airflow["volumes"]
 
 
 def test_compose_airflow_secrets_minimal(services: dict[str, dict[str, Any]]) -> None:

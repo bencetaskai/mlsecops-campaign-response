@@ -1,7 +1,7 @@
 #!/bin/bash
-# Starts Airflow standalone with every credential taken from the Docker secrets. The values go into environment
-# variables of this process tree only, so they appear neither in `docker inspect` nor in process arguments, and
-# Airflow neither generates nor prints a password.
+# Starts Airflow standalone (or, with arguments, a command) with every credential taken from the Docker secrets.
+# The values go into environment variables of this process tree only, so they appear neither in `docker inspect`
+# nor in process arguments, and Airflow neither generates nor prints a password.
 set -euo pipefail
 
 secret() {
@@ -44,4 +44,9 @@ print(json.dumps({os.environ["ADMIN_USER"]: sys.stdin.read()}))
 ' > "$passwords_file"
 )
 
+# With arguments, run that command in the same environment instead, e.g. the Airflow CLI next to the server:
+#   docker compose exec airflow bash /opt/campaign-response/start.sh airflow dags list
+if [ "$#" -gt 0 ]; then
+    exec "$@"
+fi
 exec airflow standalone

@@ -247,6 +247,7 @@ services:
       - ./docker/airflow/start.sh:/opt/campaign-response/start.sh:ro
       # Airflow's home: the generated airflow.cfg and the task logs, kept across restarts.
       - airflow-home:/opt/airflow
+      - ./airflow/dags:/opt/airflow/dags:ro
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true
