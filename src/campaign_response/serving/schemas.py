@@ -67,7 +67,8 @@ class CustomerRecord(BaseModel):
     # strict: "5" is not 5 and true is not 1; at a trust boundary a wrong type is an error, not something to guess.
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    ID: int | None = Field(default=None, ge=1, le=MAX_CUSTOMER_ID)
+    # 0 is a real customer ID in the data (IDs run 0 to 11,191).
+    ID: int | None = Field(default=None, ge=0, le=MAX_CUSTOMER_ID)
     Year_Birth: int = Field(ge=_BIRTH_YEAR_LOW, le=_BIRTH_YEAR_HIGH)
     Education: EducationLevel
     # Free text on purpose: a new status is category drift for Evidently to report, not a client error.

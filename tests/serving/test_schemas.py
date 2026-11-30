@@ -61,6 +61,7 @@ def test_latest_enrollment_matches_params() -> None:
 
 
 @pytest.mark.parametrize("changes", [
+    {"ID": 0},
     {"ID": 11191},
     {"Year_Birth": 1893},
     {"Income": None},
@@ -70,14 +71,14 @@ def test_latest_enrollment_matches_params() -> None:
     {"Marital_Status": "Polyamorous"},
     {"Dt_Customer": date(2014, 12, 31)},
     {"MntWines": 5000, "NumWebVisitsMonth": 60},
-], ids=["id", "old-birth-year", "income-missing", "income-placeholder", "income-int", "junk-status", "new-status",
-        "date-object", "beyond-training-range"])
+], ids=["id-lowest-in-data", "id-highest-in-data", "old-birth-year", "income-missing", "income-placeholder",
+        "income-int", "junk-status", "new-status", "date-object", "beyond-training-range"])
 def test_record_unusual_but_possible_accepted(changes: dict[str, object]) -> None:
     CustomerRecord.model_validate(record(**changes))
 
 
 @pytest.mark.parametrize("changes", [
-    {"ID": 0},
+    {"ID": -1},
     {"ID": 2**31},
     {"Year_Birth": 1889},
     {"Year_Birth": 2011},
