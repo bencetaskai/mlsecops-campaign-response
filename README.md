@@ -14,6 +14,50 @@ on the Kaggle *Customer Personality Analysis* dataset (CC0). The project is an e
 
 > Work in progress. Full documentation will follow in this README.
 
+## Automatic retraining loop
+
+Model quality is kept up without manual steps: when the incoming customers drift away from the data the champion
+was trained on, a new model is trained, and it replaces the champion only if the promotion gate accepts it.
+
+```
+Airflow DAG (daily)          REST API                             MLflow
+check_drift  --------------> GET /monitoring/drift --- report --> campaign-response-monitoring
+decide: retrain_recommended?
+  yes: retrain ------------> POST /train  --- gate -------------> champion / challenger aliases
+  no:  skip_training
+log_outcome
+```
+
+- **Drift check:** the last 500 logged requests, cleaned like the training data, against the champion's own
+  training sample, per feature with Evidently. Retraining is recommended when at least 3 of the 25 features drift
+  (distance >= 0.2) and the window holds at least 200 requests. These values come from a calibration on the real
+  data and live in `params.yaml` (`monitoring`).
+- **Training and gate:** `POST /train` trains the candidates and registers the best as challenger; it becomes
+  champion only if it passes the sanity floors and a paired bootstrap on the holdout does not show it clearly
+  worse than the current champion (10th percentile of the PR-AUC difference above -0.02; `params.yaml`, `gate`).
+- **The DAG is a thin layer:** every decision is made by the API. Airflow talks to it over HTTP only, so the
+  stock Airflow image runs without any of the project's dependencies.
+
+### Running it
+
+1. Start the stack (`docker compose up -d`) and open http://localhost:8080. Log in as `airflow_admin` with the
+   password from `secrets/airflow_admin_password.txt`.
+2. Send drifted traffic, e.g. with the "drifted 200" button of the Streamlit dashboard (http://localhost:8501).
+3. Unpause the DAG `campaign_response_retraining`. Like every new DAG it starts paused; unpausing runs it once
+   for the latest day. The run shows the branch it took, and `log_outcome` the gate's verdict.
+
+### Credentials
+
+`docker/airflow/start.sh` takes every credential from Docker secrets before starting Airflow: the database
+password, the API key (as the password of the `campaign_api` connection, masked in task logs and not listed in
+the UI) and the UI admin password. None of them appears in `docker inspect`, the compose file or the logs.
+
+Airflow runs as one `airflow standalone` container, which always uses Airflow's *simple auth manager*; the login
+page notes that it is meant for development. The start script writes the admin password from the secret into
+its password file, so Airflow neither generates nor prints one. A production setup would run Airflow's
+components as separate containers with the FAB auth manager (hashed passwords in the database); here one
+container keeps the stack within a laptop's memory, and the UI listens on 127.0.0.1 only.
+
 ## Known issues
 
 - **Merge commit of PR #1 (`6770d78`) breaks the commit format.** GitHub's merge button re-wrapped the message

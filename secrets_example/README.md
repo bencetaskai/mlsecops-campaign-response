@@ -17,3 +17,9 @@ characters. Generate one with Python, which writes plain UTF-8 (PowerShell's `>`
 ```powershell
 python -c "import pathlib, secrets; pathlib.Path('secrets/api_key.txt').write_text(secrets.token_urlsafe(32))"
 ```
+
+`airflow_admin_password.txt` is the password of the Airflow UI user `airflow_admin`. Generate it the same way:
+
+```powershell
+python -c "import pathlib, secrets; pathlib.Path('secrets/airflow_admin_password.txt').write_text(secrets.token_urlsafe(24))"
+```
