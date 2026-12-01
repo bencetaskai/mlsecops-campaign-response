@@ -3,7 +3,7 @@
 #   docker build -f docker/app.Dockerfile -t campaign-response-app .
 
 # Pinned by digest; the tag is only for readability.
-FROM python:3.12.16-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # The app user has no home directory, so matplotlib's font cache goes to /tmp instead of a warning on every start.
 # MLflow writes plain text beside the JSON logs: a "View run" URL at the end of every run (one per /predict request),
@@ -26,6 +26,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DO_NOT_TRACK=1
 
 WORKDIR /app
+
+# Debian security fixes published after the base image was built (Trivy reports them as fixable HIGH findings).
+# The digest pins the starting point; the upgrade takes the fixes of the build day.
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+# The base image's pip has known vulnerabilities; same version as in requirements-dev.txt.
+RUN --mount=type=cache,target=/root/.cache/pip pip install pip==26.3
 
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

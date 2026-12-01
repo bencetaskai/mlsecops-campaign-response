@@ -1,0 +1,23 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/bencetaskai/mlsecops-campaign-response/security/openvex.json",
+  "author": "mlsecops-campaign-response maintainers",
+  "timestamp": "2026-12-01T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2025-47273",
+        "aliases": ["GHSA-5rjg-fvgr-3xxf"]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@70.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The only setuptools 70.3.0 in our images is the copy pip 26.3 vendors and lists in pip/_vendor/bom.cdx.json. pip vendors only pkg_resources from it; the vulnerable setuptools.package_index module is not shipped. Revisit when pip is upgraded."
+    }
+  ]
+}

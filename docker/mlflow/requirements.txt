@@ -3,5 +3,9 @@
 boto3==1.44.0
 botocore==1.44.0
 jmespath==1.1.0
+# pip and setuptools replace the upstream image's versions, which have known vulnerabilities (setuptools
+# through the jaraco.context and wheel copies it vendors).
+pip==26.3
 psycopg2-binary==2.9.13
 s3transfer==0.19.3
+setuptools==84.2.1
