@@ -1,4 +1,4 @@
-﻿schema: '2.0'
+schema: '2.0'
 stages:
   prepare:
     cmd: python tools/run_stage.py prepare
@@ -9,17 +9,17 @@ stages:
       size: 220188
     - path: src/campaign_response/cli.py
       hash: md5
-      md5: 01b398f372bfc2f332fa6bb69e5acfa3
-      size: 4752
+      md5: f94328ef2f1a95c8570a84ff0564e84c
+      size: 11592
     - path: src/campaign_response/data
       hash: md5
-      md5: fdab042f7f96f65d8ae4c6d0d3a18fd2.dir
-      size: 22994
+      md5: 2c5dbf5af9b0be58533db3ceca561cff.dir
+      size: 23933
       nfiles: 7
     - path: src/campaign_response/params.py
       hash: md5
-      md5: 5dc1e8f60e9afa7ec817b6289beae306
-      size: 2660
+      md5: 7b69f660c5db82e071414ce5fde8dd58
+      size: 3154
     - path: tools/run_stage.py
       hash: md5
       md5: c8ce45562eae308baf6a9075352e5032
@@ -49,20 +49,20 @@ stages:
       size: 190422
     - path: src/campaign_response/cli.py
       hash: md5
-      md5: 01b398f372bfc2f332fa6bb69e5acfa3
-      size: 4752
+      md5: f94328ef2f1a95c8570a84ff0564e84c
+      size: 11592
     - path: src/campaign_response/data/io.py
       hash: md5
-      md5: 64989162942d48cd0e02cd482c7db424
-      size: 2616
+      md5: 28e52b8b27789bc9fec6839f07fa40c0
+      size: 2986
     - path: src/campaign_response/data/splitting.py
       hash: md5
       md5: 1318e43caece4f022c881be9c1ebafd9
       size: 2394
     - path: src/campaign_response/params.py
       hash: md5
-      md5: 5dc1e8f60e9afa7ec817b6289beae306
-      size: 2660
+      md5: 7b69f660c5db82e071414ce5fde8dd58
+      size: 3154
     - path: tools/run_stage.py
       hash: md5
       md5: c8ce45562eae308baf6a9075352e5032
