@@ -195,6 +195,108 @@ tools/                   commit message checker, DVC stage runner
 secrets_example/         templates for the Docker secrets
 ```
 
+## Data and preprocessing
+
+### Dataset
+
+[Customer Personality Analysis](https://www.kaggle.com/datasets/imakash3011/customer-personality-analysis) by
+Akash Patel on Kaggle, licence CC0 (public domain): 2,240 customers of a retailer, 29 columns. The target `Response`
+is 1 if the customer accepted the offer of the last campaign: 334 positives (14.9%), an imbalanced binary problem.
+`AcceptedCmp1` to `AcceptedCmp5` are earlier campaigns, which is legitimate history at prediction time; no other
+column is derived from the target. The raw file is tab-separated with CRLF line endings and is never modified;
+everything downstream is derived from it.
+
+### Data versions (DVC)
+
+Git stores only the pointer `data/raw/marketing_campaign.csv.dvc` (md5 and size); the file itself lives in the
+DVC cache and on a remote. To show a dataset growing over time, the raw file has two versions on the same path:
+
+| Version | Commit | Content | Cleaned rows (positives) |
+|---|---|---|---|
+| v1 | `3fb208f` | the 1,683 customers enrolled before 2014-01-01 | 1,511 (250) |
+| v2 | `1f9157d` | the full Kaggle file: v1 plus the 557 enrolled in 2014, every v1 line unchanged | 2,020 (294) |
+
+v2 is a pure append, as a later data load would be. `git checkout 3fb208f -- data/raw/marketing_campaign.csv.dvc`
+followed by `dvc checkout` restores v1 exactly. There are two remotes:
+
+- `minio` (default): the `dvc` bucket of the compose stack, with every version. Its credentials are in
+  `.dvc/config.local`, which is git-ignored.
+- `public`: read-only, the repository's `dvc-storage` branch, used by the Quick start. It holds the current
+  version only, so a reader can reproduce the code at `HEAD` without credentials.
+
+Models are versioned in the MLflow registry, not in DVC: the registry owns versions and aliases.
+
+### Pipeline stages
+
+`dvc.yaml` defines two stages. Each lists the code it runs as a dependency, so a change to the cleaning code makes
+the stage stale just like a change to the data or to its `params.yaml` section:
+
+| Stage | Input | Params | Output | Metrics (in Git) |
+|---|---|---|---|---|
+| `prepare` | `data/raw/marketing_campaign.csv` | `cleaning` | `data/processed/customers_clean.csv` | `metrics/prepare.json` |
+| `split` | `customers_clean.csv` | `split` | `data/processed/train.csv`, `holdout.csv` | `metrics/split.json` |
+
+```powershell
+.venv\Scripts\dvc repro           # re-runs only the stale stages
+.venv\Scripts\dvc metrics show    # rows, positives, removed rows, split sizes
+.venv\Scripts\dvc push            # outputs to the MinIO remote (stack running)
+```
+
+`data/processed/customers_clean.csv` is the preprocessed dataset of the submission. `POST /train` runs the same
+code in-process on the raw file: the API mounts only `data/raw`, so training never depends on files a stage may
+not have refreshed.
+
+### Validation gate
+
+Before any cleaning, `data/validation.py` runs nine checks on the raw data: expected columns, dtypes, row count,
+missing-value share, value ranges, known categories, parseable dates, unique IDs and a binary target. If one fails,
+the `prepare` stage stops, and `/train` marks its MLflow run as failed and registers nothing.
+
+### Cleaning rules
+
+Every rule is a pure function in `data/cleaning.py` with fixed thresholds from `params.yaml`. **No rule uses a
+statistic computed from the data**, so cleaning before the split leaks nothing. Each decision was made after
+profiling the real data; the numbers are from `metrics/prepare.json` (v2).
+
+| Rule | Finding | Action | Rows |
+|---|---|---|---|
+| Duplicates | identical customers under different IDs | drop all but the first | 182 removed |
+| Conflicting labels | pairs identical in every column except `Response` | drop both rows: a label that contradicts itself cannot be trusted | 38 removed (19 pairs) |
+| Birth year | `Year_Birth` 1893, 1899, 1900 | age outside 18 to 100 at the reference date 2014-12-31 becomes missing | 3 masked |
+| Income | 666,666, a placeholder 504,269 above the next value | above 200,000 becomes missing; any cut in the gap gives the same result | 1 masked |
+| Marital status | `Alone`, `Absurd`, `YOLO` | `Alone` becomes `Single` (synonym); `Absurd`, `YOLO` become missing instead of guessing a status | 2 masked |
+| Education | `2n Cycle`, formally Master level | kept as its own level: younger, lower income and response rate (10.8% vs 15.4%) than Master | none |
+| Enrollment date | `Dt_Customer` as `DD-MM-YYYY`; 38% of values would also parse month-first | strict `%d-%m-%Y`, no guessing | none |
+| Constants | `Z_CostContact`, `Z_Revenue` | dropped; `ID` stays in the file as the lineage key but is never a feature | - |
+
+Duplicates are removed first, on the raw values: masking first would have merged one more pair of different
+customers. Result: 2,240 rows become **2,020 rows with 294 positives (14.6%)**; masked values stay as missing.
+
+### Features and statistical preprocessing
+
+Everything that learns from data happens inside the scikit-learn pipeline, fitted on training folds only, and is
+saved with the model, so `/predict` applies exactly the same transformation:
+
+- **Seven engineered features** with fixed formulas: `total_accepted_cmp`, `total_spend`, `household_size`,
+  `income_per_member`, `tenure_days` and `age` (both from the fixed reference date, never today, so a customer always
+  gets the same features), and `store_share`. They replace `Year_Birth` and `Dt_Customer`; the model sees 30
+  features. The first six were chosen in a feature analysis on the cleaned data (for example, `total_spend` separates
+  responders better than any single spend column); `store_share` was added later after an ablation with
+  cross-validation on the training split only, so the holdout never influenced a feature choice.
+- **Numeric:** median imputation and standard scaling. **Categorical:** most-frequent imputation and one-hot
+  encoding; categories seen fewer than 10 times in training share one "infrequent" column, and a category never
+  seen in training does not make `/predict` fail. No missing-value indicators: they gave no gain in
+  cross-validation.
+
+### Train / holdout split
+
+A customer goes to the holdout if `sha256("42:<ID>")` falls into the lowest 25% of the hash range (seed and size in
+`params.yaml`). A customer's side depends only on their own ID, so it never changes between data versions: every v1
+holdout customer is still in the v2 holdout, and no v1 training customer enters it. A stratified random split was
+used first and rejected: after the v1 to v2 refresh, 56% of the v2 holdout customers had been v1 training customers,
+so the quality gate would have scored the old champion on its own training data. The price is only approximate
+stratification: v2 gives 1,550 training and 470 holdout rows (23%), with positive rates of 14.2% and 15.7%.
+
 ## Automatic retraining loop
 
 Model quality is kept up without manual steps: when the incoming customers drift away from the data the champion
