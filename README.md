@@ -301,7 +301,7 @@ stratification: v2 gives 1,550 training and 470 holdout rows (23%), with positiv
 
 The requirement is not a good model but a process that raises model quality automatically and never lets it drop.
 Four mechanisms do that: a candidate search on every training run, a quality gate against the current champion,
-aliases in the MLflow Model Registry, and drift-triggered retraining (see the next section).
+aliases in the MLflow Model Registry, and drift-triggered retraining (see Automatic retraining with Airflow).
 
 ### Training run
 
@@ -400,10 +400,117 @@ Every training run is tagged so that any prediction can be traced to the exact c
 The chain: a prediction row and its MLflow inference run carry the request ID and the model version; the model
 version points to its training run; the run's tags point to the commit, the data version and the parameters.
 
-## Automatic retraining loop
+## REST API
+
+FastAPI app in `serving/` (app factory `create_app`, all logic in `src/`), Swagger UI at http://localhost:8000/docs.
+
+| Method | Path | API key | Purpose |
+|---|---|---|---|
+| POST | `/train` | yes | train, register a challenger, run the gate, maybe promote |
+| POST | `/predict` | yes | score 1 to 1,000 customers with the champion |
+| GET | `/monitoring/drift` | yes | drift check on the latest logged requests (used by Airflow) |
+| GET | `/model` | no | champion, challenger and previous version with holdout metrics and gate verdict |
+| GET | `/health/live` | no | the process is up (the container health check) |
+| GET | `/health/ready` | no | 200 only if the registry answers and a champion exists, else 503 |
+| GET | `/version` | no | app version, git commit, champion version |
+
+### `POST /train`
+
+Every field is optional; the defaults are the ones the nested check found as good as larger searches:
+
+```json
+{"candidates": ["logistic_regression", "random_forest", "hist_gradient_boosting"],
+ "n_iter": 10, "cv_folds": 5, "seed": 42, "trained_by": "api"}
+```
+
+The response names the run, the new version, the best candidate, its threshold and holdout metrics, the champion
+before and after, and the gate's verdict with its reasons. A refused challenger is a normal result (200,
+`"promoted": false`). Training runs synchronously, about three minutes with the defaults; a lock lets only one
+run at a time (409 for a second one), so two trainings can never race on the aliases. Missing or invalid training
+data gives 503 without naming the file.
+
+### `POST /predict`
+
+The request is the example from the Quick start: a list of customers with the raw column names and an optional
+`ID`, plus an optional `source` (`api`, `swagger`, `simulator`, `airflow`, `test`) that keeps real and simulated
+traffic apart. Validation at this trust boundary is strict (`extra="forbid"`, `"5"` is not 5 and `true` is not 1)
+and rejects only broken input: bounds are wide (for example `Year_Birth` 1890 to 2010), the date must be ISO
+`YYYY-MM-DD`, and an unknown `Marital_Status` is accepted, because a new category is drift for the monitoring to
+report, not a client error. Implausible but valid values are masked by the same per-record cleaning rules as in
+training, then the champion scores them. The response holds the request ID, model name, version and alias, the
+threshold, and per customer the probability and the 0/1 label.
+
+Every request is recorded in three places:
+
+1. **Postgres**, table `prediction_log` in the `monitoring` database: one row per customer with request ID, time,
+   model version, source, ID, the 25 raw features as sent, probability and label. This is the input of the drift
+   report. SQLAlchemy Core with bound parameters.
+2. **MLflow**, experiment `campaign-response-inference`: one run per request with the tags `request_id`,
+   `model_name`, `model_version` and `source`, the metrics `n_records`, `mean_probability`, `positive_rate`,
+   `threshold`, and the artifacts `request.json` and `predictions.csv`. It is written after the response is sent,
+   because it takes about 0.4 s.
+3. **The JSON log line** of the request, with request ID and model version but no feature values.
+
+Recording must never break a prediction: if the database or MLflow fails, the scores are still returned and the
+failure is logged by type and code only (an SQLAlchemy message would quote the customer data).
+
+### Security and errors
+
+- **API key** in the header `X-API-Key` for every endpoint that trains, predicts or reads logged data, read from a
+  Docker secret and compared with `hmac.compare_digest` (constant time). A missing and a wrong key get the same 401.
+  The API refuses to start with a key shorter than 32 characters.
+- **Limits against abuse:** at most 1,000 records per prediction, a drift window of at most 10,000 rows, and
+  training effort capped by `n_iter` and `cv_folds`; candidate names come from the allow-list only.
+- **Request ID:** every response carries `X-Request-ID` (the caller's, if it is at most 64 safe characters, else a
+  new random one); it is
+  the correlation ID of every log line and the name of the inference run, so one request can be followed through
+  the API log, the database and MLflow.
+- **Errors** never contain a traceback: an unexpected error returns `{"detail": "internal server error",
+  "request_id": ...}` and the details go to the log under that ID.
+- The container runs read-only, without Linux capabilities and without privilege escalation; only `/tmp` is
+  writable.
+
+## Monitoring and drift
+
+The drift check (`monitoring/`) compares the latest requests with the data the current champion was trained on:
+
+- **Reference:** `reference/reference_sample.csv`, the cleaned training rows logged by the champion's own training
+  run. After every promotion the comparison automatically follows the new champion.
+- **Current:** the latest `window` rows of `prediction_log` (default 500), passed through the same per-record
+  cleaning as the reference, so outliers that training masked do not show up as drift.
+- **Method:** an Evidently `DataDriftPreset` over the 25 raw features with an explicit method per column:
+  Jensen-Shannon distance for categorical and low-cardinality columns (education, marital status, children, flags),
+  Wasserstein distance for the others. A column drifts at a distance of 0.2 or more.
+- **Retraining rule:** recommended when at least 3 of the 25 columns drift and the window holds at least 200 rows
+  (`params.yaml`, `monitoring`). The values come from a calibration with 1,440 Evidently reports on the real data:
+  Evidently's default threshold of 0.1 flagged 21% of the columns of 200 undrifted rows. With the chosen values,
+  0 of 60 undrifted windows of 200 or 400 rows raised an alarm, and 60 of 60 realistic five-column shifts did; a
+  single shifted column is reported but does not trigger retraining.
+- **Result:** every check with data is logged as an MLflow run in the experiment `campaign-response-monitoring` with
+  the full HTML report. The summary (drifted columns, distance per column, `retrain_recommended` and a readable
+  reason) is the response of `GET /monitoring/drift`.
+
+### Dashboard
+
+The Streamlit dashboard (http://localhost:8501) shows the model versions with their metrics, the recent
+predictions with the predicted responder rate over time, and the drift check with the embedded Evidently report.
+It runs the same drift service as the API directly (a button starts a check, with a window of your choice).
+Three buttons send 200 simulated customers each through `POST /predict`, with raw values exactly as a client would
+send them. The last column is measured through that path, 20 samples of 200 rows each:
+
+| Button | Traffic | Retraining recommended |
+|---|---|---|
+| `normal 200` | random customers from the raw file, unchanged | 0 of 20 |
+| `drifted 200` | the calibration's shift: income x1.3, 8 years younger, recency +20 days, wine spend x0.7, enrolled 180 days later | 20 of 20 |
+| `late 200` | only customers enrolled in 2014 (missing from data v1); no value changed, natural drift | 20 of 20 |
+
+The app file is a thin layer: it only lays out what `monitoring/dashboard.py` returns, and is tested with
+Streamlit's `AppTest` like the rest of the code.
+
+## Automatic retraining with Airflow
 
 Model quality is kept up without manual steps: when the incoming customers drift away from the data the champion
-was trained on, a new model is trained, and it replaces the champion only if the promotion gate accepts it.
+was trained on, a new model is trained, and it replaces the champion only if the quality gate accepts it.
 
 ```
 Airflow DAG (daily)          REST API                             MLflow
@@ -414,13 +521,14 @@ decide: retrain_recommended?
 log_outcome
 ```
 
-- **Drift check:** the last 500 logged requests, cleaned like the training data, against the champion's own
-  training sample, per feature with Evidently. Retraining is recommended when at least 3 of the 25 features drift
-  (distance >= 0.2) and the window holds at least 200 requests. These values come from a calibration on the real
-  data and live in `params.yaml` (`monitoring`).
-- **Training and gate:** `POST /train` trains the candidates and registers the best as challenger; it becomes
-  champion only if it passes the sanity floors and a paired bootstrap on the holdout does not show it clearly
-  worse than the current champion (10th percentile of the PR-AUC difference above -0.02; `params.yaml`, `gate`).
+- **Drift check:** `GET /monitoring/drift` on the last 500 logged requests; retraining is recommended when at least
+  3 of the 25 features drift in a window of at least 200 rows (see Monitoring and drift).
+- **Training and gate:** `POST /train` with `"trained_by": "airflow"`; the new version becomes champion only if the
+  quality gate passes (see Quality gate).
+- **Schedule and failures:** the DAG `campaign_response_retraining` runs daily without catch-up, and its tasks
+  retry twice after 5 minutes. `retrain` alone has no retries: a retry after a timeout could start a second
+  training while the first one is still running. `log_outcome` runs after either branch and logs the gate's
+  verdict.
 - **The DAG is a thin layer:** every decision is made by the API. Airflow talks to it over HTTP only, so the
   stock Airflow image runs without any of the project's dependencies.
 
