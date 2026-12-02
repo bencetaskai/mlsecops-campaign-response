@@ -551,3 +551,79 @@ page notes that it is meant for development. The start script writes the admin p
 its password file, so Airflow neither generates nor prints one. A production setup would run Airflow's
 components as separate containers with the FAB auth manager (hashed passwords in the database); here one
 container keeps the stack within a laptop's memory, and the UI listens on 127.0.0.1 only.
+
+## Quality, CI and security
+
+### Code quality rules
+
+| Rule | Tool and setting | Current state |
+|---|---|---|
+| PEP8, at most 1% errors | Flake8, line length 120, complexity limit 10 (`.flake8`); CI also prints the error ratio | 0 errors in 12,690 Python lines |
+| Type hints, Pyright on `src/` | gentle strict mode (the course's block, verbatim in `pyproject.toml`) and standard mode (`pyrightconfig.standard.json`) | 0 errors in both |
+| Coverage at least 95% | `coverage` with branch coverage, measured over `src`, `tests`, `tools` and `streamlit_app` (test code counts too), `fail_under = 95` | 100.0% (801 tests) |
+| Exact versions | `requirements.txt` (runtime) and `requirements-dev.txt` are lockfiles compiled with `uv pip compile`, every package pinned; `docker/mlflow/requirements.txt` pins the additions to the MLflow image, installed with `--no-deps` and checked with `pip check` | |
+
+Every exception, each with its reason on the same line:
+
+| Where | Exception | Reason |
+|---|---|---|
+| `src/campaign_response/bootstrap.py:86` | `# pragma: no cover` | the `if __name__ == "__main__":` guard; `main()` itself is tested |
+| `src/campaign_response/serving/main.py:114` | `# pragma: no cover` | the same guard |
+| `tools/run_stage.py:13` | `# noqa: E402` | the import must come after the `sys.path` change above it |
+
+There is no `omit` and no `exclude_lines`. The Airflow DAG is outside the coverage measurement: Airflow is not
+installed in the project's environment (its image pins hundreds of packages), so the DAG cannot be imported by the
+tests. It holds no logic of its own (every decision is made by the API, which is tested), Flake8 checks it, and it
+was verified by running the full loop in the stack: drift, retraining and promotion by the DAG.
+
+Run the checks locally (with the venv activated):
+
+```powershell
+pre-commit install          # pre-commit, commit-msg and pre-push hooks
+flake8
+pyright; pyright -p pyrightconfig.standard.json
+coverage run -m pytest; coverage report
+```
+
+### Git workflow and hooks
+
+- **Commit format** (as taught in class): `keyword: Summary` of at most 80 characters, a body that explains why, a
+  `References: MLS-<number>` line and `Signed-off-by` last. `tools/check_commit_msg.py` checks it in the
+  `commit-msg` hook and in CI.
+- **Branches:** after the initial commit, each phase on its own feature branch, merged into `main` through a pull
+  request with a merge commit, so the branch history is kept.
+- **`main` is protected** by a ruleset: changes only through a pull request, merge commits only, all seven CI checks
+  must pass on an up-to-date branch, no force push, no deletion.
+- **pre-commit hooks:** on every commit large-file, merge-conflict, YAML / TOML / JSON, whitespace and line-ending
+  checks, private-key detection and gitleaks (secrets), Flake8, both Pyright modes, the test suite with coverage and
+  the 95% gate; on `commit-msg` the format check; on `pre-push` a build of the app image.
+
+### GitHub Actions
+
+| Workflow | Job | What it does |
+|---|---|---|
+| `ci.yaml` (every push, PRs to `main`) | `lint` | Flake8 and the PEP8 error ratio |
+| | `typecheck` | Pyright in both modes |
+| | `test` | the test suite with coverage, the 95% gate, the report in the job summary |
+| | `commit-messages` | the format check over every commit of the push or PR |
+| | `pre-commit` | all hooks on all files |
+| | `compose` | validates `docker-compose.yaml` and starts MinIO, its init job, Postgres and MLflow until healthy |
+| `docker.yaml` (PRs to `main`, pushes to `main`) | `docker-build` | builds the app and MLflow images, smoke-tests the app image (runs, not as root), scans both with Trivy, and on `main` pushes the app image to GHCR |
+| `audit.yaml` (every push, PRs, weekly) | `dependency-audit` | pip-audit on the three lockfiles |
+
+All actions are pinned by commit SHA, and event values reach shell scripts only through environment variables
+(no script injection).
+
+### Security scanning and hardening
+
+- **Dependencies:** pip-audit checks the three lockfiles against known vulnerabilities on every push and weekly, so
+  an advisory published after a merge is still caught; GitHub's Dependabot alerts watch the same files.
+- **Images:** Trivy scans both images; a fixable HIGH or CRITICAL finding fails the build. Findings without a fixed
+  release do not block, because nothing can be done about them yet. Accepted findings are documented in
+  `security/openvex.json`: CVE-2025-47273 (setuptools) is `not_affected`, because the only copy is the one pip
+  vendors, without the vulnerable code.
+- **Base images** are pinned by digest and get the Debian security updates of the build day.
+- **Secrets:** gitleaks and private-key detection before every commit; credentials only as Docker secrets.
+- **Containers:** the app containers run as a non-root user, read-only, without Linux capabilities and without
+  privilege escalation. Every service has a memory and a process limit, set to about twice its measured peak, so a
+  runaway service cannot take down the host.
