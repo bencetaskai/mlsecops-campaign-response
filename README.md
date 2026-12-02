@@ -297,6 +297,109 @@ used first and rejected: after the v1 to v2 refresh, 56% of the v2 holdout custo
 so the quality gate would have scored the old champion on its own training data. The price is only approximate
 stratification: v2 gives 1,550 training and 470 holdout rows (23%), with positive rates of 14.2% and 15.7%.
 
+## Training, quality gate and registry
+
+The requirement is not a good model but a process that raises model quality automatically and never lets it drop.
+Four mechanisms do that: a candidate search on every training run, a quality gate against the current champion,
+aliases in the MLflow Model Registry, and drift-triggered retraining (see the next section).
+
+### Training run
+
+`POST /train` (and the CLI command `train`, which calls the same function) runs one pipeline
+(`pipeline/train_pipeline.py`): raw file, validation gate, cleaning, split, candidate search, holdout evaluation,
+registration, gate. All of it is one MLflow run in the experiment `campaign-response-training`.
+
+- **Candidates** (allow-list in `modeling/candidates.py`): logistic regression, random forest (300 trees) and
+  histogram gradient boosting, each with balanced class weights, plus a `DummyClassifier` baseline that is always
+  trained as the reference and never selected. A request can only name candidates from this list, never a class or
+  parameters, so it cannot make the server import arbitrary code.
+- **Search:** for each candidate, the default parameters plus up to `n_iter - 1` random points of a small grid, all
+  scored with the same stratified `cv_folds`-fold cross-validation on the training split. The candidate with the
+  highest mean CV PR-AUC wins. Defaults are `n_iter` 10 and 5 folds (about three minutes); the API accepts 1 to 10
+  and 3 to 10. A nested cross-validation on the training split showed that larger searches gain nothing beyond
+  noise at this data size, so more accuracy has to come from data and features, not from search time.
+- **Threshold:** the winner is refitted on the whole training split inside `TunedThresholdClassifierCV`, which picks
+  the F1-optimal decision threshold on internal folds; the holdout is never used for it. The best threshold differs
+  a lot between model families (in the analysis about 0.74 for logistic regression and 0.24 for gradient boosting),
+  so it is learned and stored inside the model, never configured: `predict()` applies it and `/predict` returns it.
+
+Every run logs to MLflow:
+
+| Where | Content |
+|---|---|
+| parameters | the request and every `params.yaml` value |
+| metrics | CV PR-AUC (mean, std) of the winner and of the baseline, holdout PR-AUC, ROC-AUC, F1, precision, recall, Brier score, row counts |
+| nested runs | one per candidate, with its best parameters, CV scores and `selected` tag |
+| artifacts | the model, `validation_report.json`, `cleaning_report.json`, `cv_results.json`, `gate_decision.json`, plots (PR and ROC curve, confusion matrix, calibration), `reference/reference_sample.csv` for drift monitoring |
+| tags | lineage (below), `best_candidate`, `model_version`, the gate's verdict |
+
+The model is saved in the skops format with an explicit list of trusted types, so loading a tampered model file
+cannot execute code the way a pickle can.
+
+### Imbalance and metric
+
+- **Imbalance (14.6% positives after cleaning):** stratified folds, balanced class weights and the tuned threshold.
+  No oversampling (SMOTE): class weights reach the same goal without an extra dependency or the risk of
+  oversampling outside the training folds.
+- **Primary metric: PR-AUC** (average precision). It does not depend on a threshold and stays meaningful for a rare
+  positive class, where ROC-AUC looks good too easily. The baseline is the positive rate, about 0.15.
+- Class weights distort the scores, so `predict_proba` is a ranking score rather than a calibrated probability;
+  the calibration plot and the Brier score show how far it is off.
+
+### Quality gate
+
+`registry/promotion.py` is a pure function. The challenger and the current champion are both scored **on the
+holdout of the current run**, so the comparison stays fair after the data version changes. The challenger is
+promoted only if every check passes (limits in `params.yaml`, `gate`):
+
+| Check | Rule | Catches |
+|---|---|---|
+| `floor` | PR-AUC at least max(0.30, positive rate + 0.10) | a model barely better than "nobody responds" |
+| `recall` | recall at least 0.30 | a model that finds almost no responders |
+| `prediction_rate` | predicted responders between 2% and 60% | a degenerate model that predicts all or nothing |
+| `no_regression` | 10th percentile of the paired bootstrap PR-AUC difference (1,000 resamples) above -0.02 | a challenger that is likely worse than the champion |
+| `roc_auc` | ROC-AUC at most 0.02 below the champion's | trading ranking quality for PR-AUC |
+
+The last two need a champion; the very first model only has to pass the first three. Why a bootstrap instead of a
+fixed margin: on 470 holdout rows, two models of equal quality differ in PR-AUC with a standard deviation of 0.027,
+so a fixed margin decides by noise. A simulation on the training split gave these promotion rates:
+
+| Rule | Equal model | Better model | Clearly worse model |
+|---|---|---|---|
+| difference at least +0.005 | 43% | 77% | 3% |
+| difference at least -0.01 (lecture tolerance) | 73% | 87% | 13% |
+| **bootstrap 10th percentile above -0.02** (used) | 33% | 73% | **0%** |
+
+The chosen rule never promoted a clearly worse model and still promotes most better ones. The other limits were
+calibrated so that normal models never trip them (normal models score PR-AUC at least 0.47, recall at least 0.37 and
+predict 9% to 29% responders).
+
+### Registry aliases
+
+Every run registers a new version of `campaign-response-classifier` with the alias `challenger`. If the gate
+passes, the old champion gets the alias `previous` and the new version becomes `champion`; `previous` is set
+first, so a failure in between never leaves `champion` pointing at nothing. If the gate fails, the version stays
+registered as `challenger` with its reasons, which documents the refused model. Each version carries the tags
+`promoted` and `gate_reason`. The API always serves the version behind `champion`: it checks the alias at most once
+per cache period and loads a model only when the alias points at a new version, because loading takes 4.5 to 7.5 s.
+Every version stays in the registry, so a rollback is moving the alias back to `previous`.
+
+### Lineage
+
+Every training run is tagged so that any prediction can be traced to the exact code, data and parameters:
+
+| Tag | Content |
+|---|---|
+| `git_sha` | commit the image was built from (build argument `GIT_SHA`) |
+| `data_sha256` | hash of the raw file the run actually read |
+| `dvc_md5` | md5 from the `.dvc` pointer, which links the file to its DVC version |
+| `params_sha256` | hash of the parameters used |
+| `python_version`, `requirements_sha256` | the runtime |
+| `trained_by` | `api`, `bootstrap` or `airflow` |
+
+The chain: a prediction row and its MLflow inference run carry the request ID and the model version; the model
+version points to its training run; the run's tags point to the commit, the data version and the parameters.
+
 ## Automatic retraining loop
 
 Model quality is kept up without manual steps: when the incoming customers drift away from the data the champion
