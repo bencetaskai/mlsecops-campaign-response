@@ -80,3 +80,11 @@ def test_compose_external_images_pinned(services: dict[str, dict[str, Any]]) -> 
 
     assert "airflow" in external
     assert all("@sha256:" in image for image in external.values()), external
+
+
+def test_compose_services_have_limits(services: dict[str, dict[str, Any]]) -> None:
+    """Without a memory limit one service can starve the whole stack; a PID limit stops a runaway process."""
+    unlimited = [name for name, service in services.items()
+                 if not service.get("mem_limit") or not service.get("pids_limit")]
+
+    assert unlimited == []

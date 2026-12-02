@@ -1,4 +1,5 @@
-# Builds and smoke-tests the app image on every PR; pushes it to GHCR only from main.
+# Builds, smoke-tests and scans the app image on every PR; pushes it to GHCR only from main.
+# The MLflow image is built and scanned too, but not pushed: compose builds it locally.
 # "docker-build" is a required status check in the protect-main ruleset; keep the job name.
 
 name: docker
@@ -19,12 +20,16 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}-app
+  MLFLOW_IMAGE: campaign-response-mlflow:ci
+  # Run as a container pinned by digest, not as trivy-action: no third-party action code runs with the job's token,
+  # and CI runs the same command as a local scan.
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
 jobs:
   docker-build:
     name: docker-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write                 # used only by the push step on main
@@ -63,6 +68,37 @@ jobs:
         run: |
           docker run --rm "$IMAGE:$TAG"
           test "$(docker run --rm "$IMAGE:$TAG" id -u)" != "0"
+
+      - name: Build MLflow image (scanned, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/mlflow.Dockerfile
+          tags: ${{ env.MLFLOW_IMAGE }}
+          load: true
+          # Its own scope: with the default one, each image's mode=max export would overwrite the other's cache.
+          cache-from: type=gha,scope=mlflow
+          cache-to: type=gha,mode=max,scope=mlflow
+
+      - name: Trivy scan (fixable HIGH and CRITICAL fail the job)
+        # --ignore-unfixed: a finding without a fixed release cannot be acted on, so it does not block.
+        # --vex: accepted findings live in security/openvex.json with their justification; --show-suppressed keeps
+        # them in the report. An explicit "shell: bash" adds -o pipefail; without it, tee's exit code would hide Trivy's.
+        shell: bash
+        env:
+          IMAGES: ${{ env.IMAGE }}:${{ steps.meta.outputs.version }} ${{ env.MLFLOW_IMAGE }}
+        run: |
+          status=0
+          for image in $IMAGES; do
+            echo "### $image" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache \
+              -v "$PWD/security:/vex:ro" "$TRIVY_IMAGE" image --scanners vuln --severity HIGH,CRITICAL \
+              --ignore-unfixed --vex /vex/openvex.json --show-suppressed --exit-code 1 --no-progress "$image" \
+              | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

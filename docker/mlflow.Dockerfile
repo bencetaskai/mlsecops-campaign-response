@@ -8,6 +8,12 @@ FROM ghcr.io/mlflow/mlflow:v3.18.0@sha256:257204c77980b0f3450a26eb6089e487603fcd
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Debian security fixes published after the upstream image was built (Trivy reports them as fixable HIGH
+# findings). The digest pins the starting point; the upgrade takes the fixes of the build day.
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY docker/mlflow/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --no-deps --requirement /tmp/requirements.txt \
     && pip check \

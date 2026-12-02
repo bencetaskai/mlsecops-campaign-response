@@ -5,3 +5,5 @@
 ['remote "minio"']
     url = s3://dvc
     endpointurl = http://localhost:9000
+['remote "public"']
+    url = https://raw.githubusercontent.com/bencetaskai/mlsecops-campaign-response/dvc-storage

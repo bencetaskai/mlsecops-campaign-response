@@ -1,0 +1,63 @@
+# Known-vulnerability scan of every lockfile, against the PyPI advisory database.
+# Weekly as well: a new advisory for a pinned package must show up even when nothing is pushed.
+# "dependency-audit" is meant as a required status check in the protect-main ruleset; keep the job name.
+
+name: audit
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # The app image, the MLflow image, and development and CI.
+  LOCKFILES: requirements.txt docker/mlflow/requirements.txt requirements-dev.txt
+  # Accepted risks, one --ignore-vuln per advisory, each with its reason:
+  #   GHSA-w8v5-vhqr-4h9v  diskcache (via dvc-data) unpickles its cache files. Dev-only (DVC's local index), in no
+  #                        image; exploiting it needs write access to .dvc/, which already allows changing the code.
+  #                        No fixed release exists; drop the ignore when one does.
+  IGNORED: --ignore-vuln GHSA-w8v5-vhqr-4h9v
+
+jobs:
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install pinned dev dependencies
+        run: pip install -r requirements-dev.txt
+      - name: pip-audit every lockfile
+        # The lockfiles pin every package, so --no-deps --disable-pip audits them as written, without resolving or
+        # installing anything. --strict fails on a package that cannot be audited, instead of skipping it.
+        # An explicit "shell: bash" adds -o pipefail; without it, tee's exit code would hide pip-audit's.
+        shell: bash
+        run: |
+          status=0
+          for lockfile in $LOCKFILES; do
+            echo "### $lockfile" >> "$GITHUB_STEP_SUMMARY"
+            # IGNORED is unquoted on purpose: it holds several arguments.
+            # shellcheck disable=SC2086
+            pip-audit --requirement "$lockfile" --no-deps --disable-pip --strict --progress-spinner off \
+              --desc --format markdown $IGNORED | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit $status

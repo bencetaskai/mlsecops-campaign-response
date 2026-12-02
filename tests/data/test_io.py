@@ -9,7 +9,14 @@ import pytest
 
 from campaign_response.data import io
 from campaign_response.data.cleaning import clean
-from campaign_response.data.io import RawDataError, file_sha256, load_processed, load_raw, write_processed
+from campaign_response.data.io import (
+    FETCH_RAW_COMMAND,
+    RawDataError,
+    file_sha256,
+    load_processed,
+    load_raw,
+    write_processed,
+)
 from campaign_response.data.schema import RAW_COLUMNS, RAW_DTYPES
 
 VALID_ROW = [
@@ -62,7 +69,7 @@ def test_load_raw_logs_row_count(raw_file: Path, caplog: pytest.LogCaptureFixtur
 
 
 def test_load_raw_missing_file_FileNotFoundError(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="dvc pull"):
+    with pytest.raises(FileNotFoundError, match="dvc pull -r public data/raw/marketing_campaign.csv.dvc"):
         load_raw(tmp_path / "absent.csv")
 
 
@@ -110,3 +117,12 @@ def test_file_sha256_many_chunks_same_digest(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(io, "_HASH_CHUNK_BYTES", 1000)
 
     assert file_sha256(path) == hashlib.sha256(content).hexdigest()
+
+
+def test_fetch_command_names_existing_remote_and_file() -> None:
+    """The hint shown when the raw file is missing must work on a clean clone: the public remote and the .dvc file."""
+    repo = Path(__file__).resolve().parents[2]
+    _, _, flag, remote, target = FETCH_RAW_COMMAND.split()
+
+    assert flag == "-r" and f"""['remote "{remote}"']""" in (repo / ".dvc" / "config").read_text(encoding="utf-8")
+    assert (repo / target).is_file()

@@ -4,7 +4,7 @@ import hashlib
 import logging
 from collections.abc import Hashable
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Final
 
 import pandas as pd
 
@@ -13,6 +13,8 @@ from campaign_response.data.schema import CONSTANT_COLUMNS, DATE_COLUMN, RAW_DTY
 logger = logging.getLogger(__name__)
 
 _HASH_CHUNK_BYTES = 1024 * 1024
+# Works on any machine: the public remote needs no credentials, unlike the default MinIO remote inside the stack.
+FETCH_RAW_COMMAND: Final = "dvc pull -r public data/raw/marketing_campaign.csv.dvc"
 
 
 class RawDataError(ValueError):
@@ -22,7 +24,7 @@ class RawDataError(ValueError):
 def load_raw(path: Path) -> pd.DataFrame:
     """Load the tab-separated raw file with the schema dtypes; the file itself is never modified."""
     if not path.is_file():
-        raise FileNotFoundError(f"raw data file not found: {path} (run `dvc pull` to fetch it)")
+        raise FileNotFoundError(f"raw data file not found: {path} (run `{FETCH_RAW_COMMAND}` to fetch it)")
     # pandas types dtype as Mapping[Hashable, ...]; Mapping keys are invariant, so dict[str, str] is rejected.
     dtypes: dict[Hashable, str] = {column: dtype for column, dtype in RAW_DTYPES.items()}
     try:

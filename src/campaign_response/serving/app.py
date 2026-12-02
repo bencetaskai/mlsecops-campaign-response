@@ -16,7 +16,7 @@ from pydantic import SecretStr
 
 from campaign_response import __version__
 from campaign_response.data.cleaning import CleaningParams
-from campaign_response.data.io import RawDataError
+from campaign_response.data.io import FETCH_RAW_COMMAND, RawDataError
 from campaign_response.monitoring.reference import ReferenceUnavailableError
 from campaign_response.monitoring.retraining import MonitoringParams
 from campaign_response.monitoring.service import DriftService
@@ -51,7 +51,7 @@ from campaign_response.storage.prediction_store import MAX_WINDOW, PredictionSto
 logger = logging.getLogger(__name__)
 
 NO_CHAMPION = "no champion model yet; call POST /train"
-TRAINING_DATA_MISSING = "training data not found on the server; fetch it with `dvc pull`"
+TRAINING_DATA_MISSING = f"training data not found on the server; fetch it with `{FETCH_RAW_COMMAND}`"
 TRAINING_DATA_INVALID = "training data failed validation; see validation_report.json in the training run"
 REGISTRY_UNREACHABLE = "model registry unreachable"
 DRIFT_CHECK_FAILED = "drift check failed: model registry or prediction log unavailable"

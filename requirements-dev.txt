@@ -74,10 +74,14 @@ billiard==4.3.2
     # via celery
 blinker==1.9.0
     # via flask
+boolean-py==5.0
+    # via license-expression
 botocore==1.43.117
     # via
     #   aiobotocore
     #   dvc-s3
+cachecontrol==0.15.0
+    # via pip-audit
 cachetools==7.3.3
     # via
     #   -r requirements.txt
@@ -159,6 +163,8 @@ cycler==0.12.1
     # via
     #   -r requirements.txt
     #   matplotlib
+cyclonedx-python-lib==11.14.0
+    # via pip-audit
 databricks-sdk==0.170.0
     # via
     #   -r requirements.txt
@@ -168,6 +174,7 @@ defusedxml==0.7.1
     # via
     #   -r requirements.txt
     #   nltk
+    #   py-serializable
 deprecation==2.1.0
     # via
     #   -r requirements.txt
@@ -231,6 +238,7 @@ fastapi==0.165.0
 filelock==4.3.1
     # via
     #   -r requirements.txt
+    #   cachecontrol
     #   iterative-telemetry
     #   python-discovery
     #   virtualenv
@@ -406,6 +414,8 @@ lazy-importer==0.1.0 ; python_full_version < '3.15'
     # via
     #   -r requirements.txt
     #   importlib-metadata
+license-expression==30.4.4
+    # via cyclonedx-python-lib
 litestar==2.25.0
     # via
     #   -r requirements.txt
@@ -445,6 +455,8 @@ mlflow-skinny==3.18.0
     #   mlflow
 mlflow-tracing==3.18.0
     # via mlflow
+msgpack==1.2.4
+    # via cachecontrol
 msgspec==0.22.0
     # via
     #   -r requirements.txt
@@ -528,6 +540,8 @@ orjson==3.13.0 ; implementation_name == 'cpython'
     # via
     #   dvc-data
     #   sqltrie
+packageurl-python==0.17.6
+    # via cyclonedx-python-lib
 packaging==26.3
     # via
     #   -r requirements.txt
@@ -539,6 +553,8 @@ packaging==26.3
     #   mlflow-skinny
     #   mlflow-tracing
     #   patsy
+    #   pip-audit
+    #   pip-requirements-parser
     #   plotly
     #   pytest
     #   skops
@@ -568,9 +584,18 @@ pillow==13.0.0
     #   -r requirements.txt
     #   matplotlib
     #   streamlit
+pip==26.3
+    # via pip-api
+pip-api==0.0.35
+    # via pip-audit
+pip-audit==2.10.1
+    # via -r requirements-dev.in
+pip-requirements-parser==32.0.1
+    # via pip-audit
 platformdirs==4.14.5
     # via
     #   dvc
+    #   pip-audit
     #   virtualenv
 plotly==5.24.1
     # via
@@ -610,6 +635,8 @@ psycopg==3.3.9
     # via -r requirements.txt
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via -r requirements.txt
+py-serializable==2.2.0
+    # via cyclonedx-python-lib
 pyarrow==26.0.1
     # via
     #   -r requirements.txt
@@ -675,6 +702,7 @@ pyparsing==3.3.3
     #   dvc
     #   grandalf
     #   matplotlib
+    #   pip-requirements-parser
     #   pydot
 pyright==1.1.414
     # via -r requirements-dev.in
@@ -732,6 +760,7 @@ regex==2026.11.24
 requests==2.34.2
     # via
     #   -r requirements.txt
+    #   cachecontrol
     #   databricks-sdk
     #   docker
     #   dvc
@@ -739,6 +768,7 @@ requests==2.34.2
     #   evidently
     #   iterative-telemetry
     #   mlflow-skinny
+    #   pip-audit
     #   streamlit
 rich==15.0.0
     # via
@@ -747,6 +777,7 @@ rich==15.0.0
     #   evidently
     #   gto
     #   litestar
+    #   pip-audit
     #   rich-click
     #   typer
 rich-click==1.9.9
@@ -783,7 +814,7 @@ scmrepo==3.6.2
     # via
     #   dvc
     #   gto
-semver==3.1.2
+semver==3.1.3
     # via gto
 shellingham==1.5.4
     # via
@@ -812,7 +843,9 @@ sniffio==1.3.1
     #   -r requirements.txt
     #   litestar
 sortedcontainers==2.4.0
-    # via hypothesis
+    # via
+    #   cyclonedx-python-lib
+    #   hypothesis
 sqlalchemy==2.1.9
     # via
     #   -r requirements.txt
@@ -848,6 +881,10 @@ threadpoolctl==3.8.0
     # via
     #   -r requirements.txt
     #   scikit-learn
+tomli==2.5.0
+    # via pip-audit
+tomli-w==1.2.0
+    # via pip-audit
 tomlkit==0.15.2
     # via dvc
 tqdm==4.70.1
@@ -881,6 +918,7 @@ typing-extensions==4.16.0
     #   anyio
     #   asyncssh
     #   click-repl
+    #   cyclonedx-python-lib
     #   fastapi
     #   formulaic
     #   graphene
