@@ -627,3 +627,62 @@ All actions are pinned by commit SHA, and event values reach shell scripts only 
 - **Containers:** the app containers run as a non-root user, read-only, without Linux capabilities and without
   privilege escalation. Every service has a memory and a process limit, set to about twice its measured peak, so a
   runaway service cannot take down the host.
+
+## Use of AI
+
+The project was built with Claude Code (Anthropic), an AI coding assistant, as a pair programmer:
+
+- **What for:** turning the lecture material and the requirements into a checklist, the architecture and an
+  increment plan; profiling the data and proposing cleaning rules, thresholds and gate limits with the numbers behind
+  them; writing code and tests; drafting commit messages and this README; debugging the running stack; reviewing
+  security advisories.
+- **How:** in small increments of one function, endpoint or config with its tests. For each one the assistant
+  proposed and explained the change; the developer reviewed it, made every decision (for example each cleaning rule
+  only after seeing the data profile, the DVC remote, the public repository) and ran every `git`, `dvc` and `gh`
+  command. Every increment had to pass the hooks (tests, coverage, Flake8, Pyright) before it was committed.
+- **Checks on the AI's output:** numbers in this README come from the code, `params.yaml` and the metrics files, not
+  from the plan, and the Quick start was tested on a fresh clone with empty volumes, which found two errors that
+  were fixed.
+
+## Deviations from the listed tools
+
+The required tools are all used. Where the solution differs from the lecture pattern, the function is kept:
+
+| Deviation | Reason |
+|---|---|
+| The Docker image build runs in the `pre-push` hook, not on every commit | a build takes minutes; on every commit it would push developers to skip hooks. CI builds and scans the images for every pull request to `main` |
+| Pipelines are built from MLflow tracking, models and the registry, not MLflow Recipes | MLflow 3 no longer contains Recipes (formerly MLflow Pipelines); MLflow Projects would duplicate the environment the Docker image already pins |
+| Models are versioned in the MLflow registry, not in DVC (as in the lab) | one owner for model versions and aliases; DVC versions the data |
+| Registry alias `champion` instead of the lecture's `production` | the champion/challenger naming matches what the gate does; the mechanism is the same |
+| Airflow runs as one `airflow standalone` container with the simple auth manager | the multi-container setup with the FAB auth manager does not fit a laptop next to the rest of the stack; the UI listens on 127.0.0.1 only (see Credentials) |
+| The DAG calls the API over HTTP instead of importing the training code | keeps the DAG a thin layer and the Airflow image stock, without dependency conflicts |
+| The Airflow DAG is outside the coverage measurement | Airflow is not installed in the project environment; the DAG has no logic of its own (see Code quality rules) |
+
+## Known issues and follow-ups
+
+Accepted limitations:
+
+- **Unfixed OS findings in the images:** the Debian base images contain HIGH findings for which Debian has no fixed
+  release yet (53 per image at the last full scan). Trivy reports them but does not block; they are fixed by the next
+  build once Debian publishes the fix.
+- **Training runs inside the API process.** `/train` takes about three minutes of CPU, and the API runs one worker
+  because the training lock and the model cache are per process. Predictions are still served meanwhile (endpoints
+  run in a thread pool), but a job queue would be the production design.
+- **One shared API key, no TLS:** enough for a stack that listens on 127.0.0.1 only; a deployment would need user
+  accounts and HTTPS.
+- **Drift is a proxy signal.** Labels for new customers never arrive, so model performance in production cannot be
+  measured; the drift check watches the inputs only, and the predicted responder rate is shown on the dashboard
+  but not tested for drift.
+- **Scores are not calibrated probabilities** because of the class weights (see Imbalance and metric).
+- **The public DVC remote holds only the current data version.** Data v1 is on the MinIO remote of the stack that
+  created it. Since the cut copies lines byte for byte, a reader can recreate v1 from the full file with
+  `write_enrolled_before()` in `data/versions.py` (cut-off 2014-01-01); its md5 then matches the v1 pointer.
+
+Follow-ups that were planned but left out for time:
+
+- `POST /model/rollback` to move `champion` back to `previous` in one call; today a rollback is moving the alias in
+  the MLflow UI.
+- An end-to-end CI job that starts the whole stack and runs the API smoke test; the `compose` job starts storage and
+  MLflow only.
+- A weekly Trivy scan of the published image, like the weekly dependency audit, so new OS advisories are caught
+  between builds.
