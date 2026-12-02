@@ -56,6 +56,12 @@ services:
       retries: 20
       start_period: 10s
     restart: unless-stopped
+    # Memory: about twice the peak measured under load (a /train run, 2,000-row drift checks in the API
+    # and the dashboard), so one service cannot starve the others. PIDs: about four times the peak, only
+    # against a runaway process. No CPU limit: training uses ~10 cores, and a cap would slow it enough to
+    # risk the DAG's /train timeout.
+    mem_limit: 512m
+    pids_limit: 256
     logging: *logging
 
   minio:
@@ -80,6 +86,8 @@ services:
       retries: 20
       start_period: 5s
     restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 256
     logging: *logging
 
   mlflow:
@@ -113,6 +121,8 @@ services:
       retries: 12
       start_period: 30s
     restart: unless-stopped
+    mem_limit: 1536m
+    pids_limit: 256
     logging: *logging
 
   api:
@@ -162,6 +172,8 @@ services:
       retries: 6
       start_period: 20s
     restart: unless-stopped
+    mem_limit: 1g
+    pids_limit: 256
     logging: *logging
 
   model-bootstrap:
@@ -186,6 +198,8 @@ services:
         condition: service_healthy
     # One-shot: trains the first champion if the registry has none, then exits (0 = a champion exists).
     restart: "no"
+    mem_limit: 1g
+    pids_limit: 256
     logging: *logging
 
   streamlit:
@@ -228,6 +242,8 @@ services:
       retries: 6
       start_period: 20s
     restart: unless-stopped
+    mem_limit: 1g
+    pids_limit: 256
     logging: *logging
 
   airflow:
@@ -269,6 +285,8 @@ services:
       retries: 8
       start_period: 90s
     restart: unless-stopped
+    mem_limit: 2g
+    pids_limit: 512
     logging: *logging
 
   minio-init:
@@ -285,6 +303,8 @@ services:
       - ./docker/minio/create-buckets.sh:/scripts/create-buckets.sh:ro
       - ./docker/minio/mlflow-policy.json:/scripts/mlflow-policy.json:ro
     restart: "no"
+    mem_limit: 256m
+    pids_limit: 256
     logging: *logging
 
 volumes:
